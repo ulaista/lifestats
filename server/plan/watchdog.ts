@@ -6,6 +6,7 @@ import * as R from './routines.ts';
 import { assistantEnabled, modelList, setModelList } from './assistant.ts';
 import { lastfmEnabled } from '../import/lastfm.ts';
 import { llm, authHeader } from './llm.ts';
+import { ensureCronJob } from './cronjob.ts';
 
 export interface Check { key: string; ok: boolean; label: string; detail: string; fix?: string }
 
@@ -62,6 +63,15 @@ async function channelChecks(): Promise<Check[]> {
   return out;
 }
 
+/** Failed tick steps of the last day, newest first (the tick itself keeps running). */
+export function recordTickErrors(errors: string[]) {
+  let list: { at: string; e: string }[] = [];
+  try { list = JSON.parse(kvGet('tick:errors') || '[]'); } catch { /* reset */ }
+  const at = new Date().toISOString();
+  list = [...errors.map((e) => ({ at, e })), ...list].filter((x) => Date.now() - Date.parse(x.at) < 86400_000).slice(0, 30);
+  kvSet('tick:errors', JSON.stringify(list));
+}
+
 export async function runChecks(opts: { network?: boolean; fromCron?: boolean } = {}): Promise<Check[]> {
   const c: (Check | null)[] = [];
   if (opts.fromCron) {
@@ -90,7 +100,14 @@ export async function runChecks(opts: { network?: boolean; fromCron?: boolean } 
       if (d?.error && (hoursSince(d.at) ?? 99) < 26) c.push({ key: `dg:${k}`, ok: false, label: k === 'morning' ? 'Утренний разбор' : 'Вечерний разбор', detail: `ИИ не ответил: ${String(d.error).slice(0, 120)}`, fix: 'обычно это разовый лимит провайдера ИИ; если повторяется — проверь ключ и модели' });
     } catch { /* ignore */ }
   }
+  try {
+    const errs = (JSON.parse(kvGet('tick:errors') || '[]') as { at: string; e: string }[]).filter((x) => Date.now() - Date.parse(x.at) < 86400_000);
+    const kinds = new Set(errs.map((x) => x.e.split(':')[0]));
+    if (errs.length >= 3) c.push({ key: 'tickerr', ok: false, label: 'Ошибки в фоновых задачах', detail: `за сутки ${errs.length}: ${[...kinds].join(', ')}. Последняя: ${errs[0].e}`.slice(0, 300), fix: 'если повторяется день подряд — посмотри логи Vercel сразу после ошибки' });
+  } catch { /* no log yet */ }
   if (opts.network !== false) {
+    const cj = await ensureCronJob();
+    if (cj.status !== 'skipped') c.push({ key: 'cronjob', ok: cj.status === 'ok' || cj.status === 'reenabled', label: 'Задача на cron-job.org', detail: cj.detail, fix: cj.status === 'missing' ? 'node --no-warnings scripts/cronjob-setup.ts <адрес сервера>' : 'проверь задачу на cron-job.org' });
     c.push(await groqCheck());
     c.push(...(await channelChecks()));
   }

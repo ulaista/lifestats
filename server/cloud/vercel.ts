@@ -29,6 +29,7 @@ import { parseSleepText, syncSleep, syncHealth } from '../import/health-sleep.ts
 import { makeDigest } from '../plan/digest.ts';
 import { screenEvent } from '../import/screen-events.ts';
 import { runChecks, statusHtml } from '../plan/watchdog.ts';
+import { ensureCronJob, tickStale } from '../plan/cronjob.ts';
 import { lastfmEnabled, syncLastfm } from '../import/lastfm.ts';
 import { syncCalendar, parseCalendarText, syncReminders, parseRemindersText, reminderOps } from '../plan/store.ts';
 import { icsFeed, feedKey } from '../plan/ics.ts';
@@ -80,6 +81,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       if (update.update_id) kvSet('tg:last_update', String(update.update_id));
       const w0 = writes();
       waitUntil(bot.processUpdate(update).catch((e) => console.error('[tg]', e)).then(() => { if (writes() !== w0) bump(); }));
+      if (tickStale()) waitUntil(ensureCronJob().then(async (r) => { if (r.status === 'reenabled') await bot!.notifyOwner('🛡 ' + r.detail); }).catch(() => {}));
       return json(res, 200, { ok: true });
     }
 
@@ -165,9 +167,13 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       if (!want || !safeEqual(bearer(req), want)) return json(res, 403, { error: 'forbidden' });
       if (lastfmEnabled()) await syncLastfm().then((r) => r.added && bump()).catch((e) => console.error('[lastfm]', e.message));
       await bot.schedule(true);
-      // Independent of cron-job.org: if the every-minute tick stopped, nothing else could report it.
+      // Independent of cron-job.org: if the every-minute tick stopped, switch the job back on and tell the owner.
       const tick = (await runChecks({ network: false, fromCron: true })).find((x) => x.key === 'tick');
-      if (tick && !tick.ok) await bot.notifyOwner(statusHtml([tick])).catch((e) => console.error('[watchdog]', e.message));
+      if (tick && !tick.ok) {
+        const cj = await ensureCronJob();
+        if (cj.status === 'reenabled') tick.detail += ' · ' + cj.detail;
+        await bot.notifyOwner(statusHtml([{ ...tick, ok: cj.status === 'reenabled' }])).catch((e) => console.error('[watchdog]', e.message));
+      }
       return json(res, 200, { ok: true });
     }
 
@@ -190,10 +196,16 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     if (path === '/tick') {
       const want = process.env.CRON_SECRET ?? '';
       if (!want || !safeEqual(bearer(req), want)) return json(res, 403, { error: 'forbidden' });
+      // Always 200: a failing step is logged for the watchdog; failed calls would make cron-job.org switch the job off.
       const w0 = writes();
-      const r = await bot.tick();
-      if (writes() !== w0) bump();
-      return json(res, 200, { ok: true, ...r });
+      try {
+        const r = await bot.tick();
+        if (writes() !== w0) bump();
+        return json(res, 200, { ok: r.errors.length === 0, ...r });
+      } catch (e) {
+        console.error('[tick]', e);
+        return json(res, 200, { ok: false, error: (e as Error).message.slice(0, 300) });
+      }
     }
 
     if (path === '/api/item' && req.method === 'POST') {

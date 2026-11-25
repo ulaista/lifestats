@@ -18,7 +18,7 @@ import { watchState } from '../watch.ts';
 import * as P from '../plan/store.ts';
 import { ask, assistantEnabled, resetHistory, runRoutine, statsText } from '../plan/assistant.ts';
 import { dueDigest, makeDigest, digestHtml } from '../plan/digest.ts';
-import { runChecks, statusHtml, alertFor } from '../plan/watchdog.ts';
+import { runChecks, statusHtml, alertFor, recordTickErrors } from '../plan/watchdog.ts';
 import { runSubs } from '../plan/budget.ts';
 import { makeBackup } from '../backup.ts';
 import { icsUrls, addIcsUrl, removeIcsUrl, syncIcs, maskUrl } from '../import/ics-import.ts';
@@ -520,65 +520,88 @@ export class Bot {
   }
 
   /** Called every minute (cron-job.org → /tick): reminders, repeats, the morning plan. */
+  /**
+   * Called every minute (cron-job.org → /tick). Every part runs on its own: one failing step (a flaky send, a
+   * provider timeout) is recorded for the watchdog and never fails the whole tick — cron-job.org switches the job
+   * off after a run of failed calls, which would silently stop reminders, routines and digests.
+   */
   async tick() {
     const owner = this.owner;
-    if (!owner) return { sent: 0 };
+    if (!owner) return { sent: 0, errors: [] as string[] };
     kvSet('tick:last', new Date().toISOString());
     let sent = 0;
-    for (const it of P.dueReminders()) {
-      P.markReminded(it);
-      const now = P.nowLocal();
-      const timed = it.at && it.at.length > 10;
-      const mins = timed ? Math.round((Date.parse(it.at! + ':00Z') - Date.parse(now + ':00Z')) / 60000) : null;
-      const when = mins === null ? '🔔 <b>Напоминание</b>' : mins <= 0 ? '⏰ <b>Сейчас</b>' : mins < 60 ? `⏰ <b>Через ${mins} мин</b>` : `⏰ <b>Через ${Math.floor(mins / 60)} ч${mins % 60 ? ` ${mins % 60} мин` : ''}</b>`;
-      await this.send(owner, `${when}\n${P.cardHtml(it)}`, { reply_markup: this.remindKeyboard(it) }).then(() => sent++).catch((e) => console.error('[tick] remind', e.message));
-    }
-    P.rollRepeats();
+    const errors: string[] = [];
+    const step = async (name: string, fn: () => unknown) => {
+      try { await fn(); } catch (e) { errors.push(`${name}: ${(e as Error).message}`.slice(0, 300)); console.error('[tick]', name, e); }
+    };
+    await step('напоминания', async () => {
+      for (const it of P.dueReminders()) {
+        P.markReminded(it);
+        const now = P.nowLocal();
+        const timed = it.at && it.at.length > 10;
+        const mins = timed ? Math.round((Date.parse(it.at! + ':00Z') - Date.parse(now + ':00Z')) / 60000) : null;
+        const when = mins === null ? '🔔 <b>Напоминание</b>' : mins <= 0 ? '⏰ <b>Сейчас</b>' : mins < 60 ? `⏰ <b>Через ${mins} мин</b>` : `⏰ <b>Через ${Math.floor(mins / 60)} ч${mins % 60 ? ` ${mins % 60} мин` : ''}</b>`;
+        await this.send(owner, `${when}\n${P.cardHtml(it)}`, { reply_markup: this.remindKeyboard(it) }).then(() => sent++).catch((e) => console.error('[tick] remind', e.message));
+      }
+    });
+    await step('повторы', () => P.rollRepeats());
     if (assistantEnabled()) {
-      for (const r of R.dueRoutines()) {
-        R.claim(r);
-        try { for (const m of await runRoutine(r)) { await this.send(owner, m.slice(0, 4000)); sent++; } }
-        catch (e) { console.error('[routine]', r.id, e); R.saveResult(r.id, `ошибка: ${(e as Error).message}`); }
+      for (const r of await Promise.resolve().then(() => R.dueRoutines()).catch((e) => { errors.push(`регулярные действия: ${e.message}`); return []; })) {
+        await step(`«${r.title}»`, async () => {
+          R.claim(r);
+          try { for (const m of await runRoutine(r)) { await this.send(owner, m.slice(0, 4000)); sent++; } }
+          catch (e) { R.saveResult(r.id, `ошибка: ${(e as Error).message}`); throw e; }
+        });
       }
     }
     const now = P.nowLocal(), today = now.slice(0, 10);
-    if (kvGet('plan:morning') !== today && now.slice(11) >= P.planHour()) {
-      kvSet('plan:morning', today);
-      const plan = P.dayPlanHtml(today);
-      if (plan) await this.send(owner, plan).then(() => sent++).catch((e) => console.error('[tick] plan', e.message));
-    }
+    await step('план на день', async () => {
+      if (kvGet('plan:morning') !== today && now.slice(11) >= P.planHour()) {
+        kvSet('plan:morning', today);
+        const plan = P.dayPlanHtml(today);
+        if (plan) { await this.send(owner, plan); sent++; }
+      }
+    });
     // Watchdog once a day at noon: tells the owner only when something broke (or got fixed).
-    if (kvGet('watchdog:day') !== today && now.slice(11, 16) >= '12:00') {
-      kvSet('watchdog:day', today);
-      try { const msg = alertFor(await runChecks()); if (msg) { await this.send(owner, msg); sent++; } }
-      catch (e) { console.error('[watchdog]', (e as Error).message); }
-    }
+    await step('сторож', async () => {
+      if (kvGet('watchdog:day') !== today && now.slice(11, 16) >= '12:00') {
+        kvSet('watchdog:day', today);
+        const msg = alertFor(await runChecks());
+        if (msg) { await this.send(owner, msg); sent++; }
+      }
+    });
     // Weekly encrypted backup to the chat (Sunday night, or whenever a week has passed).
-    const lastBackup = Date.parse(kvGet('backup:last') ?? '') || 0;
-    if (process.env.BACKUP_KEY && now.slice(11, 16) >= '04:00' && Date.now() - lastBackup > 6.5 * 86400_000 && (new Date().getDay() === 0 || Date.now() - lastBackup > 8 * 86400_000)) {
-      kvSet('backup:last', new Date().toISOString()); // claim first: never resend every minute on failure
-      await this.sendBackup(owner).then(() => sent++).catch((e) => console.error('[backup]', e.message));
-    }
+    await step('резервная копия', async () => {
+      const lastBackup = Date.parse(kvGet('backup:last') ?? '') || 0;
+      if (process.env.BACKUP_KEY && now.slice(11, 16) >= '04:00' && Date.now() - lastBackup > 6.5 * 86400_000 && (new Date().getDay() === 0 || Date.now() - lastBackup > 8 * 86400_000)) {
+        kvSet('backup:last', new Date().toISOString()); // claim first: never resend every minute on failure
+        await this.sendBackup(owner); sent++;
+      }
+    });
     // Calendars by iCal link: refresh hourly.
-    if (icsUrls().length && Date.now() - (Date.parse(kvGet('calendar:ics:fetch') ?? '') || 0) > 55 * 60_000) {
-      kvSet('calendar:ics:fetch', new Date().toISOString());
-      await syncIcs().catch((e) => console.error('[ics]', e.message));
-    }
+    await step('календари по ссылке', async () => {
+      if (icsUrls().length && Date.now() - (Date.parse(kvGet('calendar:ics:fetch') ?? '') || 0) > 55 * 60_000) {
+        kvSet('calendar:ics:fetch', new Date().toISOString());
+        await syncIcs();
+      }
+    });
     // Subscriptions once a day: reminders before a charge, and the charge recorded as an expense.
-    if (kvGet('subs:day') !== today && now.slice(11, 16) >= '10:00') {
-      kvSet('subs:day', today);
-      for (const m of runSubs(today)) { await this.send(owner, esc(m)).catch((e) => console.error('[subs]', e.message)); sent++; }
-    }
-    const dk = assistantEnabled() ? dueDigest(now) : null;
-    if (dk) {
-      try {
-        const d = await makeDigest(dk);
-        const btn = this.appButton('📊 Разбор в приложении', false);
-        await this.send(owner, digestHtml(d), btn ? { reply_markup: { inline_keyboard: [btn] } } : {});
-        sent++;
-      } catch (e) { console.error('[tick] digest', (e as Error).message); }
-    }
-    return { sent };
+    await step('подписки', async () => {
+      if (kvGet('subs:day') !== today && now.slice(11, 16) >= '10:00') {
+        kvSet('subs:day', today);
+        for (const m of runSubs(today)) { await this.send(owner, esc(m)).catch((e) => console.error('[subs]', e.message)); sent++; }
+      }
+    });
+    await step('разбор', async () => {
+      const dk = assistantEnabled() ? dueDigest(now) : null;
+      if (!dk) return;
+      const d = await makeDigest(dk);
+      const btn = this.appButton('📊 Разбор в приложении', false);
+      await this.send(owner, digestHtml(d), btn ? { reply_markup: { inline_keyboard: [btn] } } : {});
+      sent++;
+    });
+    if (errors.length) recordTickErrors(errors);
+    return { sent, errors };
   }
 
   private routinesText() {
