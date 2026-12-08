@@ -573,7 +573,9 @@ export class Bot {
     // Weekly encrypted backup to the chat (Sunday night, or whenever a week has passed).
     await step('резервная копия', async () => {
       const lastBackup = Date.parse(kvGet('backup:last') ?? '') || 0;
-      if (process.env.BACKUP_KEY && now.slice(11, 16) >= '04:00' && Date.now() - lastBackup > 6.5 * 86400_000 && (new Date().getDay() === 0 || Date.now() - lastBackup > 8 * 86400_000)) {
+      // Sundays (once), or any day if the last copy is over 8 days old; never twice within 2 days.
+      const since = Date.now() - lastBackup;
+      if (process.env.BACKUP_KEY && now.slice(11, 16) >= '04:00' && since > 2 * 86400_000 && (new Date().getDay() === 0 || since > 8 * 86400_000)) {
         kvSet('backup:last', new Date().toISOString()); // claim first: never resend every minute on failure
         await this.sendBackup(owner); sent++;
       }

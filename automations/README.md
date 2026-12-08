@@ -30,7 +30,7 @@
 
 | Команда | Когда запускать |
 |---|---|
-| `lifestats` (здоровье) | Time of Day 09:00, 14:00, 22:00 |
+| `lifestats` (здоровье) | App → Telegram → Is Opened (iPhone должен быть разблокирован) |
 | `lifestats calendar` | Calendar Is Closed + 07:30 |
 | `lifestats reminders` | Reminders Is Closed + 07:30 |
 | `lifestats screen` | App Opened or Closed — по автоматизации на каждое приложение |

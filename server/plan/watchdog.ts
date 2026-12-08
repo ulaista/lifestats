@@ -84,7 +84,20 @@ export async function runChecks(opts: { network?: boolean; fromCron?: boolean } 
   c.push(feed('reminders', '«Напоминания»', 'reminders:last', 48, 'запусти команду «lifestats reminders» и проверь её автоматизацию'));
   c.push(feed('screen', 'Экранное время', 'screentime:last', 72, 'проверь автоматизации «Приложение открыто/закрыто» в «Командах»'));
   c.push(feed('backup', 'Резервная копия базы', 'backup:last', 9 * 24, 'отправь боту /backup — копия придёт файлом в чат'));
-  if (lastfmEnabled()) c.push(feed('lastfm', 'Музыка (Last.fm)', 'lastfm:last_sync', 36, 'проверь, что скробблинг в Last.fm включён'));
+  if (lastfmEnabled()) {
+    const f = feed('lastfm', 'Музыка (Last.fm)', 'lastfm:last_sync', 36, 'проверь, что скробблинг в Last.fm включён');
+    if (f && kvGet('lastfm:error') === 'pro') { f.ok = false; f.detail = 'Last.fm закрыл бесплатный доступ к истории прослушиваний — нужна подписка Pro'; f.fix = 'оформи Last.fm Pro или убери LASTFM_API_KEY, чтобы отключить этот источник'; }
+    c.push(f);
+  }
+  // The health Shortcut runs (it pings the server) but brings no fresh steps/sleep: usually it ran while the iPhone was locked.
+  const healthPing = hoursSince(kvGet('hae:last'));
+  const freshSteps = (db.prepare("SELECT MAX(hour) h FROM q_hourly WHERE type LIKE '%StepCount' AND source NOT LIKE 'HealthExport%'").get() as { h: string | null } | undefined)?.h;
+  if (freshSteps && healthPing !== null && healthPing < 30) {
+    const ageH = (Date.now() - Date.parse(freshSteps.slice(0, 10) + 'T' + freshSteps.slice(11, 13) + ':00:00')) / 3600_000;
+    if (ageH > 48) c.push({ key: 'healthfresh', ok: false, label: 'Свежие шаги и сон', detail: `команда здоровья запускается, но новых шагов нет ${Math.round(ageH / 24)} дн`, fix: '«Здоровье» отдаёт данные только при разблокированном iPhone: запускай команду при открытии частого приложения (Automation → App → Telegram → Is Opened), а не по времени ночью' });
+  }
+  const stuckOps = Number((db.prepare("SELECT COUNT(*) n FROM reminder_ops WHERE status = 'pending' AND created_at <= ?").get(new Date(Date.now() - 3 * 86400_000).toLocaleString('sv-SE').replace(' ', 'T').slice(0, 16)) as { n: number } | undefined)?.n ?? 0);
+  if (stuckOps) c.push({ key: 'remopsstuck', ok: false, label: 'Изменения «Напоминаний» из бота', detail: `${stuckOps} ждут применения на iPhone больше 3 дней`, fix: 'добавь в начало команды «lifestats reminders» блок применения (docs/iphone-shortcuts.md, раздел 3) и проверь, что она запускается' });
 
   for (const r of R.listRoutines().filter((x) => x.enabled)) {
     const failed = /^ошибка/i.test(r.last_result ?? '');

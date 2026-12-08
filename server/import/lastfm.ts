@@ -26,7 +26,12 @@ export async function syncLastfm(log: (s: string) => void = () => {}): Promise<{
       format: 'json', limit: '200', page: String(page), from: String(since + 1),
     }).toString();
     const res = await fetch(url);
-    if (!res.ok) throw new Error(`Last.fm HTTP ${res.status}`);
+    if (!res.ok) {
+      // Since late 2026 Last.fm answers user.getRecentTracks with error 33 "Pro Required" for free accounts.
+      const body = await res.json().catch(() => ({})) as { error?: number; message?: string };
+      if (body.error === 33 || /pro required/i.test(body.message ?? '')) { kvSet('lastfm:error', 'pro'); throw new Error('Last.fm: история прослушиваний теперь только с подпиской Pro'); }
+      throw new Error(`Last.fm HTTP ${res.status}`);
+    }
     const j: any = await res.json();
     if (j.error) throw new Error(`Last.fm: ${j.message}`);
     const rt = j.recenttracks;
@@ -54,6 +59,7 @@ export async function syncLastfm(log: (s: string) => void = () => {}): Promise<{
   } while (page <= pages && page <= 500);
   if (maxUts > since) kvSet('lastfm:last_uts', String(maxUts));
   kvSet('lastfm:last_sync', new Date().toISOString());
+  if (kvGet('lastfm:error')) kvSet('lastfm:error', '');
   if (added || changed) notify('music');
   return { added };
 }
