@@ -14,3 +14,6 @@ api/index.mjs
 .vercel
 web/dist/
 .DS_Store
+
+# Project Brain runtime state
+.project-brain/
