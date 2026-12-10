@@ -15,6 +15,8 @@ import { num, plural } from '../lib/format.ts';
 import { importAny } from '../import/index.ts';
 import { macMusicState } from '../import/mac-music.ts';
 import { checkSignals } from '../lens/signals.ts';
+import { ghReadEnabled, isGhQuestion, ghAnswer } from '../plan/github.ts';
+import { capabilitiesText, quickExamples } from '../plan/capabilities.ts';
 import { nextAnomaly } from '../plan/anomaly.ts';
 import { weeklyReview, weeklyDue } from '../plan/weekly.ts';
 import { canNudge } from '../plan/notify.ts';
@@ -152,6 +154,7 @@ export class Bot {
     const forAgent = !cmd && msg.text && agentEnabled() ? agentRequest(msg.text) : null;
     if (forAgent) return this.toAgent(chatId, forAgent);
     if (cmd === 'claude') return this.claudeCommand(chatId, String(msg.text ?? '').replace(/^\/claude(@\S+)?\s*/i, ''));
+    if (cmd === 'help' || (!cmd && /^\s*(что ты умеешь|что умеешь|что ты можешь|что можешь|помощь|help)\s*[?!.]*\s*$/i.test(msg.text ?? ''))) return this.sendCapabilities(chatId);
     if (!cmd && msg.text && assistantEnabled()) return this.onText(chatId, msg.text);
     if (cmd === 'app' || cmd === 'start') return this.appUrl ? this.sendAppButton(chatId) : this.sendWidget(chatId);
     if (cmd === 'plan') return this.send(chatId, P.dayPlanHtml() ?? '🗓 На сегодня ничего не запланировано. Напиши или надиктуй, что добавить.');
@@ -261,6 +264,17 @@ export class Bot {
     if (typeof q.data === 'string' && q.data.startsWith('p|')) return this.onPlanButton(q);
     if (typeof q.data === 'string' && q.data.startsWith('r|')) return this.onRoutineButton(q);
     if (typeof q.data === 'string' && q.data.startsWith('ag|')) return this.onAgentButton(q);
+    if (typeof q.data === 'string' && /^q\|\d$/.test(q.data)) {
+      // A ready-made example: run it as if the owner typed it.
+      const ex = quickExamples({ gh: ghReadEnabled(), agent: agentEnabled() })[Number(q.data.slice(2))];
+      await this.tg.call('answerCallbackQuery', { callback_query_id: q.id }).catch(() => {});
+      const chatId = q.message?.chat?.id;
+      if (!ex || !chatId) return;
+      const forAgent = agentEnabled() ? agentRequest(ex) : null;
+      if (forAgent) return this.toAgent(chatId, forAgent, `<i>${esc(ex)}</i>\n\n`);
+      if (assistantEnabled()) return this.onText(chatId, ex, `<i>${esc(ex)}</i>\n\n`);
+      return;
+    }
     if (typeof q.data === 'string' && q.data.startsWith('m|del|')) {
       let note = 'Удалено';
       try { M.deleteExpense(Number(q.data.slice(6))); } catch (e) { note = (e as Error).message; }
@@ -443,8 +457,14 @@ export class Bot {
    * Hands an owner's request to the external agent (see plan/agent.ts) and says so in the chat.
    * Callers pass only the owner's own words — never forwarded content.
    */
-  private async toAgent(chatId: number, request: string, prefix = '', reply: { task: string; msgId: number } | null = null): Promise<{ ok: boolean; text: string }> {
+  private async toAgent(chatId: number, request: string, prefix = '', reply: { task: string; msgId: number } | null = null): Promise<{ ok: boolean; text: string; speech?: string }> {
     const answerTo = reply?.task ?? null;
+    // A question about GitHub's state is answered here in seconds (read-only); the agent is for changes.
+    if (!answerTo && !spokenAnswer(request) && ghReadEnabled() && isGhQuestion(request)) {
+      const a = await ghAnswer(request);
+      await this.send(chatId, `${prefix}${esc(a.text)}`).catch((e) => console.warn('[gh] chat', (e as Error).message));
+      return { ok: true, text: a.text, speech: a.speech };
+    }
     // An answer to the agent's question continues that task: a reply to its message, or "Клод, ответ: …"
     // (the watch can't reply). Anything else is a new task — tasks never mix by timing alone.
     const spoken = answerTo ? null : spokenAnswer(request);
@@ -582,7 +602,7 @@ export class Bot {
     const forAgent = allowAgent && agentEnabled() ? (agentRequest(text) ?? (opts.agent ? voiceRequest(text) : null)) : null;
     if (forAgent) {
       const r = await this.toAgent(owner, forAgent, `${label}: <i>${esc(text)}</i>\n\n`);
-      return r.ok ? 'Передал Клоду. Ответ придёт в Телеграм.' : 'Не получилось передать Клоду, подробности в Телеграме.';
+      return r.speech ?? (r.ok ? 'Передал Клоду. Ответ придёт в Телеграм.' : 'Не получилось передать Клоду, подробности в Телеграме.');
     }
     if (opts.agent) return !allowAgent ? 'Этот ключ не может запускать Клода.' : !agentEnabled() ? 'Клод не подключён.' : 'Ничего не расслышал, повтори, пожалуйста.';
     if (!assistantEnabled()) return 'Ассистент не подключён.';
@@ -938,6 +958,12 @@ export class Bot {
       '',
       'Нажми на строку, чтобы скопировать. Никому не пересылай: с этим ключом можно записывать данные.',
     ].join('\n');
+  }
+
+  private sendCapabilities(chatId: number) {
+    const ex = quickExamples({ gh: ghReadEnabled(), agent: agentEnabled() });
+    return this.send(chatId, capabilitiesText({ gh: ghReadEnabled(), agent: agentEnabled(), assistant: assistantEnabled() }).slice(0, 4000),
+      assistantEnabled() ? { reply_markup: { inline_keyboard: ex.map((t, i) => [{ text: t.slice(0, 60), callback_data: `q|${i}` }]) } } : {});
   }
 
   private helpText() {
