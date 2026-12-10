@@ -15,6 +15,7 @@ import * as L from '../lens/store.ts';
 import { validateSpec, AGGS, GROUPS as LENS_GROUPS, OPS, CATALOG_HINT } from '../lens/engine.ts';
 import { SERIES, SPEND_CATEGORIES } from '../lens/catalog.ts';
 import * as G from '../lens/signals.ts';
+import * as Mem from './memory.ts';
 import { view } from '../app/server.ts';
 import type { Section } from '../stats/views.ts';
 import type { PeriodKind } from '../lib/period.ts';
@@ -76,6 +77,7 @@ const GROUPS: [RegExp, string[]][] = [
   [/распредел|расставь|раскидай|свобод|успею|окн|спланируй|когда сделать/i, ['get_free_time', 'schedule_tasks']],
   [/связ|влия|закономер|инсайт|дела и здоров/i, ['get_insights']],
   [/напоминани|reminders/i, ['add_reminder']],
+  [/запомни|помни|забудь|M#|что ты (знаешь|помнишь) обо мне|мои факты|предпочитаю|я не (ем|пью|люблю)/i, ['remember', 'forget', 'list_memory']],
   [/сигнал|G#|предупреди|(сообщи|напиши|скажи|дай знать),? (мне )?(если|когда)|если .*(подряд|меньше|больше|ниже|выше|превыс)/i, ['add_signal', 'list_signals', 'update_signal', 'delete_signal']],
   [/влия|связ|завис|сравни|в среднем|среднее|по дням недели|по неделям|по месяцам|тренд|динамик|аналит|линз|L#|закреп|открепи|сводк|выходн.*будн|сколько.*(трач|сплю|спал|шаг|хожу|слуша|сижу|тренир)|как (меняется|изменил)|когда я (лучше|больше|меньше)/i, ['make_lens', 'run_lens', 'list_lenses', 'update_lens', 'delete_lens']],
 ];
@@ -139,6 +141,9 @@ const TOOLS = [
   fn('list_signals', 'Список сигналов.', {}),
   fn('update_signal', 'Пауза/возобновление сигнала G#id (enabled).', { id: { type: 'integer' }, enabled: { type: 'boolean' } }, ['id', 'enabled']),
   fn('delete_signal', 'Удалить сигнал G#id.', { id: { type: 'integer' } }, ['id']),
+  fn('remember', 'Запомнить факт или предпочтение владельца надолго («запомни, что я не пью кофе после 16», «я работаю по вторникам из дома»). Не для задач и заметок с датой — для них add_item.', { text: S('Факт одной фразой от третьего лица или как сказал') }, ['text']),
+  fn('forget', 'Забыть факт M#id. Если id не назван — сначала list_memory.', { id: { type: 'integer' } }, ['id']),
+  fn('list_memory', 'Что ассистент помнит о владельце.', {}),
   fn('run_lens', 'Показать сохранённую линзу по L#id со свежими данными.', { id: { type: 'integer' } }, ['id']),
   fn('list_lenses', 'Список сохранённых линз.', {}),
   fn('update_lens', 'Изменить линзу L#id: title, pins (куда закрепить: morning — утренняя сводка, evening — вечерняя, weekly — недельный обзор; [] — открепить), или те же поля, что у make_lens, чтобы поменять расчёт.', { id: { type: 'integer' }, title: S(), pins: { type: 'array', items: { type: 'string', enum: [...L.PINS] } }, metric: { type: 'string', enum: SERIES.map((x) => x.id) }, agg: { type: 'string', enum: [...AGGS] }, period_days: { type: 'integer' }, group: { type: 'string', enum: [...LENS_GROUPS] } }, ['id']),
@@ -217,6 +222,9 @@ async function runTool(name: string, input: Record<string, unknown>, touched: Se
     case 'list_signals': { const gs = G.listSignals(); return gs.length ? '🔔 Сигналы:\n' + gs.map((g) => '• ' + G.signalLine(g)).join('\n') : 'Сигналов пока нет. Например: «напиши, если сплю меньше 6 часов три дня подряд».'; }
     case 'update_signal': return 'Обновлено: ' + G.signalLine(G.setSignalEnabled(Number(String(input.id).replace(/\D/g, '')), input.enabled !== false));
     case 'delete_signal': return 'Удалено: ' + G.signalLine(G.deleteSignal(Number(String(input.id).replace(/\D/g, ''))));
+    case 'remember': return 'Запомнил: ' + Mem.memoryLine(Mem.remember(String(input.text ?? '')));
+    case 'forget': return 'Забыл: ' + Mem.memoryLine(Mem.forget(Number(String(input.id).replace(/\D/g, ''))));
+    case 'list_memory': { const ms = Mem.listMemory(); return ms.length ? '🧠 Помню о тебе:\n' + ms.map((m) => '• ' + Mem.memoryLine(m)).join('\n') : 'Пока ничего. Скажи, например: «запомни, что я не пью кофе после 16».'; }
     case 'add_reminder': { const it = P.addReminder(String(input.title ?? ''), (input.due as string) || null); touched.add(it.id); return 'Поставлено в очередь «Напоминаний»: ' + P.lineForModel(it); }
     case 'get_insights': return insightsText(Math.min(26, Math.max(2, Number(input.weeks) || 6)));
     case 'add_expense': { const e = M.addExpense(input as any); spent.add(e.id); const w = B.budgetAlert(e.category, e.date); if (w) notes.push(w); return 'Записано: ' + M.lineForModel(e); }
@@ -295,7 +303,8 @@ function context(): string {
     ...(spentRecent.length ? ['Последние траты:', ...spentRecent.map(M.lineForModel)] : []),
     ...(budgets.length ? ['Бюджеты этого месяца:', ...budgets.map(B.budgetLine)] : []),
     ...(subs.length ? ['Подписки:', ...subs.map(B.subLine)] : []),
-  ].join('\n');
+    Mem.memoryContext(),
+  ].filter(Boolean).join('\n');
 }
 
 interface Msg { role: 'system' | 'user' | 'assistant' | 'tool'; content: string | null; tool_calls?: Call[]; tool_call_id?: string }
@@ -377,8 +386,8 @@ export async function ask(userText: string, remember = true, only?: string[]): P
         out = await runTool(c.function.name, input, touched, spent);
         if (c.function.name === 'show_plan') planOut = (planOut ? planOut + '\n\n' : '') + out;
         else if (c.function.name === 'schedule_tasks') { const d = String(input.date ?? '').slice(0, 10); planOut = `${out}\n\n${P.planText(d, d)}`; }
-        else if (['get_stats', 'get_insights', 'make_lens', 'run_lens', 'list_lenses', 'list_signals'].includes(c.function.name) && !out.startsWith('Ошибка')) statsOut = (statsOut ? statsOut + '\n\n' : '') + out;
-        if (!['show_plan', 'schedule_tasks', 'find_items', 'get_stats', 'get_insights', 'find_expenses', 'web_search', 'run_lens', 'list_lenses', 'list_signals'].includes(c.function.name)) actions.push(c.function.name === 'make_lens' ? `создана линза ${out.match(/L#\d+/)?.[0] ?? ''}` : out.split('\n')[0]);
+        else if (['get_stats', 'get_insights', 'make_lens', 'run_lens', 'list_lenses', 'list_signals', 'list_memory'].includes(c.function.name) && !out.startsWith('Ошибка')) statsOut = (statsOut ? statsOut + '\n\n' : '') + out;
+        if (!['show_plan', 'schedule_tasks', 'find_items', 'get_stats', 'get_insights', 'find_expenses', 'web_search', 'run_lens', 'list_lenses', 'list_signals', 'list_memory'].includes(c.function.name)) actions.push(c.function.name === 'make_lens' ? `создана линза ${out.match(/L#\d+/)?.[0] ?? ''}` : out.split('\n')[0]);
       } catch (e) { out = `Ошибка: ${(e as Error).message}`; }
       messages.push({ role: 'tool', tool_call_id: c.id, content: out });
     }
