@@ -30,6 +30,7 @@ import { ingestHealthConnect, isHealthConnect } from '../import/health-connect.t
 import { parseSleepText, syncSleep, syncHealth } from '../import/health-sleep.ts';
 import { makeDigest } from '../plan/digest.ts';
 import { screenEvent } from '../import/screen-events.ts';
+import { applyMusicSnapshot, parseMusicSnap } from '../import/mac-music.ts';
 import { runChecks, statusHtml } from '../plan/watchdog.ts';
 import { ensureCronJob, tickStale } from '../plan/cronjob.ts';
 import { lastfmEnabled, syncLastfm } from '../import/lastfm.ts';
@@ -117,6 +118,17 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       try { d = JSON.parse(raw); } catch { const [app, event] = raw.split('|'); d = { app, event }; }
       try { const r = screenEvent(d?.app, d?.event); bump(); return json(res, 200, { ok: true, ...r }); }
       catch (e) { return json(res, 400, { error: (e as Error).message }); }
+    }
+
+    // Music from the Mac (scripts/mac-music-push.ts): changed library tracks → plays. Replaces Last.fm.
+    if (path === '/music' && req.method === 'POST') {
+      const want = process.env.INGEST_TOKEN ?? '';
+      if (!want || !safeEqual(bearer(req), want)) return json(res, 403, { error: 'forbidden' });
+      let snap;
+      try { snap = parseMusicSnap(JSON.parse(await body(req))); } catch (e) { return json(res, 400, { error: (e as Error).message }); }
+      const r = applyMusicSnapshot(snap, new Date().toLocaleString('sv-SE', { hour12: false }).replace(' ', 'T').slice(0, 19));
+      if (r.changed) bump();
+      return json(res, 200, { ok: true, added: r.added });
     }
 
     if (path === '/health' && req.method === 'POST') {

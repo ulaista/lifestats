@@ -5,7 +5,8 @@
 //
 // Limits: only tracks in the library count; play time is approximate (last-played date or
 // poll time); history before the first snapshot is unknown (use the Apple privacy export for that).
-import { execFile } from 'node:child_process';
+import { readMacMusic, localIso, type MusicSnap } from './mac-music-read.ts';
+export { readMacMusic, type MusicSnap };
 import { db, kvGet, kvSet, tx } from '../db.ts';
 import { notify } from '../events.ts';
 
@@ -14,56 +15,31 @@ db.exec(`CREATE TABLE IF NOT EXISTS mac_music_lib (
   duration_ms INTEGER, play_count INTEGER, played_at TEXT
 ) WITHOUT ROWID`);
 
-// JXA: bulk property reads are fast even for big libraries. Never launches Music if it's closed
-// (unless allowLaunch), so the poller doesn't pop the app open on its own.
-const SCRIPT = (allowLaunch: boolean) => `
-const M = Application('Music');
-if (!M.running() && !${allowLaunch}) { JSON.stringify({ running: false }); } else {
-  const t = M.libraryPlaylists[0].tracks;
-  let now = null;
-  try { if (M.playerState() === 'playing') { const c = M.currentTrack; now = { artist: c.artist(), title: c.name(), album: c.album() }; } } catch (e) {}
-  JSON.stringify({ running: true, now,
-    id: t.persistentID(), name: t.name(), artist: t.artist(), album: t.album(), genre: t.genre(),
-    count: t.playedCount(), played: t.playedDate(), dur: t.duration() });
-}`;
-
-interface Snap {
-  running: boolean; now?: { artist: string; title: string; album: string } | null;
-  id: string[]; name: string[]; artist: string[]; album: string[]; genre: string[]; count: number[]; played: (string | null)[]; dur: number[];
-}
-
-function runJxa(src: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    execFile('osascript', ['-l', 'JavaScript', '-e', src], { maxBuffer: 256 * 1024 * 1024, timeout: 120_000 }, (err, out, stderr) =>
-      err ? reject(new Error((stderr || err.message).trim())) : resolve(out));
-  });
-}
-
-const pad = (n: number) => String(n).padStart(2, '0');
-/** ISO (UTC) → local wall-clock "YYYY-MM-DDTHH:MM:SS" in this Mac's timezone. */
-function localIso(d: Date): string {
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-}
-
 export const macMusicState = { enabled: process.platform === 'darwin' && process.env.MAC_MUSIC !== '0', running: false, tracks: 0, lastPoll: null as string | null, error: null as string | null, baseline: kvGet('macmusic:baseline') ?? null };
 
-/** MAC_MUSIC_LAUNCH=1: keep the Music app running hidden in the background, so plays from the iPhone sync in. */
-function ensureMusicRunning(): Promise<void> {
-  return new Promise((resolve) => execFile('pgrep', ['-x', 'Music'], (err) => {
-    if (!err) return resolve();
-    execFile('open', ['-g', '-j', '-a', 'Music'], () => setTimeout(resolve, 8000));
-  }));
+const LOCAL_TS = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/;
+const str = (v: unknown, max = 300) => (typeof v === 'string' ? v.slice(0, max) : '');
+
+/** Validate a snapshot that came over the network (the Mac pusher); throws on a malformed one. */
+export function parseMusicSnap(d: any): MusicSnap {
+  if (!d || !Array.isArray(d.id)) throw new Error('expected {id:[], name:[], ...}');
+  const n = d.id.length;
+  if (n > 5000) throw new Error('too many tracks in one request (max 5000)');
+  for (const k of ['name', 'artist', 'album', 'genre', 'count', 'played', 'dur']) if (!Array.isArray(d[k]) || d[k].length !== n) throw new Error(`${k}: expected an array of ${n}`);
+  const now = d.now && typeof d.now === 'object' ? { artist: str(d.now.artist), title: str(d.now.title), album: str(d.now.album) } : null;
+  return {
+    now,
+    id: d.id.map((x: unknown) => { const v = str(x, 64); if (!v) throw new Error('empty track id'); return v; }),
+    name: d.name.map((x: unknown) => str(x)), artist: d.artist.map((x: unknown) => str(x)), album: d.album.map((x: unknown) => str(x)), genre: d.genre.map((x: unknown) => str(x, 100)),
+    count: d.count.map((x: unknown) => (Number.isFinite(Number(x)) ? Math.max(0, Math.min(1e6, Math.floor(Number(x)))) : 0)),
+    played: d.played.map((x: unknown) => (typeof x === 'string' && LOCAL_TS.test(x) ? x : null)),
+    dur: d.dur.map((x: unknown) => (Number.isFinite(Number(x)) ? Math.max(0, Math.min(36000, Number(x))) : 0)),
+  };
 }
 
-export async function pollMacMusic(): Promise<{ added: number }> {
-  if (process.env.MAC_MUSIC_LAUNCH === '1') await ensureMusicRunning();
-  const snap = JSON.parse(await runJxa(SCRIPT(false))) as Snap;
-  macMusicState.lastPoll = new Date().toISOString();
-  macMusicState.running = snap.running;
-  macMusicState.error = null;
-  if (!snap.running) return { added: 0 };
-
-  // Now playing
+/** Turn play-count increases since the stored library into plays (source 'mac'). A partial snapshot is fine:
+ *  only the tracks it carries are compared and updated. `nowLocal` is "now" in the owner's local time. */
+export function applyMusicSnapshot(snap: MusicSnap, nowLocal: string): { added: number; changed: boolean } {
   const np = snap.now ? JSON.stringify({ artist: snap.now.artist || '?', title: snap.now.title, album: snap.now.album || null, via: 'mac' }) : '';
   let changed = false;
   if (np !== (kvGet('music:nowplaying') ?? '')) { kvSet('music:nowplaying', np); changed = true; }
@@ -79,14 +55,14 @@ export async function pollMacMusic(): Promise<{ added: number }> {
     play_count = play_count + excluded.play_count, duration_ms = COALESCE(duration_ms,0) + COALESCE(excluded.duration_ms,0)`);
 
   let added = 0;
-  const nowLocal = localIso(new Date());
   tx(() => {
     for (let i = 0; i < snap.id.length; i++) {
       const pid = snap.id[i];
       const count = snap.count[i] || 0;
       const durMs = snap.dur[i] ? Math.round(snap.dur[i] * 1000) : null;
-      const played = snap.played[i] ? localIso(new Date(snap.played[i]!)) : null;
+      const played = snap.played[i];
       const p = prev.get(pid);
+      if (p && count === p.play_count && played === p.played_at) continue; // unchanged
       if (!firstRun && count > (p?.play_count ?? 0)) {
         const d = count - (p?.play_count ?? 0);
         // Use the track's last-played time if it moved since the last snapshot, else "now".
@@ -97,12 +73,22 @@ export async function pollMacMusic(): Promise<{ added: number }> {
       upLib.run(pid, snap.artist[i], snap.name[i], snap.album[i], snap.genre[i], durMs, count, played);
     }
   });
-  macMusicState.tracks = snap.id.length;
   if (firstRun) { kvSet('macmusic:baseline', nowLocal); macMusicState.baseline = nowLocal; }
   if (seedLibraryHistory()) changed = true;
   kvSet('macmusic:last', new Date().toISOString());
-  if (added || changed) notify('music');
-  return { added };
+  return { added, changed: changed || added > 0 };
+}
+
+export async function pollMacMusic(): Promise<{ added: number }> {
+  const snap = await readMacMusic();
+  macMusicState.lastPoll = new Date().toISOString();
+  macMusicState.running = !!snap;
+  macMusicState.error = null;
+  if (!snap) return { added: 0 };
+  const r = applyMusicSnapshot(snap, localIso(new Date()));
+  macMusicState.tracks = snap.id.length;
+  if (r.changed) notify('music');
+  return { added: r.added };
 }
 
 /** Library history: every track's last-played date counts as one play (source 'maclib').

@@ -84,7 +84,10 @@ export async function runChecks(opts: { network?: boolean; fromCron?: boolean } 
   c.push(feed('reminders', '«Напоминания»', 'reminders:last', 48, 'запусти команду «lifestats reminders» и проверь её автоматизацию'));
   c.push(feed('screen', 'Экранное время', 'screentime:last', 72, 'проверь автоматизации «Приложение открыто/закрыто» в «Командах»'));
   c.push(feed('backup', 'Резервная копия базы', 'backup:last', 9 * 24, 'отправь боту /backup — копия придёт файлом в чат'));
-  if (lastfmEnabled()) {
+  // Music from the Mac (scripts/mac-agent.ts) replaces Last.fm; once it works, Last.fm's Pro error stops mattering.
+  const macMusic = feed('macmusic', 'Музыка с Mac', 'macmusic:last', 36, 'на Mac: node --no-warnings scripts/mac-agent.ts status (переустановить — install); Mac должен быть включён, «Музыка» — с «Синхронизацией медиатеки»');
+  c.push(macMusic);
+  if (lastfmEnabled() && !(macMusic?.ok && kvGet('lastfm:error') === 'pro')) {
     const f = feed('lastfm', 'Музыка (Last.fm)', 'lastfm:last_sync', 36, 'проверь, что скробблинг в Last.fm включён');
     if (f && kvGet('lastfm:error') === 'pro') { f.ok = false; f.detail = 'Last.fm закрыл бесплатный доступ к истории прослушиваний — нужна подписка Pro'; f.fix = 'оформи Last.fm Pro или убери LASTFM_API_KEY, чтобы отключить этот источник'; }
     c.push(f);
@@ -95,6 +98,12 @@ export async function runChecks(opts: { network?: boolean; fromCron?: boolean } 
   if (freshSteps && healthPing !== null && healthPing < 30) {
     const ageH = (Date.now() - Date.parse(freshSteps.slice(0, 10) + 'T' + freshSteps.slice(11, 13) + ':00:00')) / 3600_000;
     if (ageH > 48) c.push({ key: 'healthfresh', ok: false, label: 'Свежие шаги и сон', detail: `команда здоровья запускается, но новых шагов нет ${Math.round(ageH / 24)} дн`, fix: '«Здоровье» отдаёт данные только при разблокированном iPhone: запускай команду при открытии частого приложения (Automation → App → Telegram → Is Opened), а не по времени ночью' });
+  }
+  // Pulse comes only from the watch: the health Shortcut must also send «heart» (docs/iphone-shortcuts.md).
+  const lastHr = (db.prepare("SELECT MAX(hour) h FROM q_hourly WHERE type = 'HKQuantityTypeIdentifierHeartRate'").get() as { h: string | null } | undefined)?.h;
+  if (lastHr && healthPing !== null && healthPing < 30) {
+    const ageH = (Date.now() - Date.parse(lastHr.slice(0, 10) + 'T' + lastHr.slice(11, 13) + ':00:00')) / 3600_000;
+    if (ageH > 72) c.push({ key: 'hrfresh', ok: false, label: 'Пульс с часов', detail: `нового пульса нет ${Math.round(ageH / 24)} дн`, fix: 'добавь в команду «lifestats» поле heart (Find Health Samples → Heart Rate), см. docs/iphone-shortcuts.md; часы должны быть на руке' });
   }
   const stuckOps = Number((db.prepare("SELECT COUNT(*) n FROM reminder_ops WHERE status = 'pending' AND created_at <= ?").get(new Date(Date.now() - 3 * 86400_000).toLocaleString('sv-SE').replace(' ', 'T').slice(0, 16)) as { n: number } | undefined)?.n ?? 0);
   if (stuckOps) c.push({ key: 'remopsstuck', ok: false, label: 'Изменения «Напоминаний» из бота', detail: `${stuckOps} ждут применения на iPhone больше 3 дней`, fix: 'добавь в начало команды «lifestats reminders» блок применения (docs/iphone-shortcuts.md, раздел 3) и проверь, что она запускается' });

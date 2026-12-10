@@ -38,8 +38,14 @@ Apple не даёт серверам доступ к «Здоровью», Ка�
 
 (По желанию блок «Активная энергия»: как шаги, Type **Active Energy**.)
 
+**Блок «Пульс» (с Apple Watch)** — как шаги, но **без** Group by Hour: Type **Heart Rate**, Start Date
+**is in the last 2 days**, Sort by Start Date, Limit — выкл. Внутри Repeat: `Start Date` `|` `End Date` `|` `Value` `|` `Source`.
+Так же по желанию: **Resting Heart Rate** (поле `resting`), **Heart Rate Variability** (`hrv`),
+**Walking Heart Rate Average** (`walkhr`), **Exercise Minutes** (`exercise`, с Group by Hour), **Flights Climbed** (`flights`, с Group by Hour).
+
 **Отправка** — **Get Contents of URL** `$SERVER/health`, POST, ключ данных, Request Body **JSON**:
-`steps` = Combined Text (шаги), `sleep` = Combined Text (сон), `energy` = Combined Text (энергия, если есть).
+`steps` = Combined Text (шаги), `sleep` = Combined Text (сон), `energy` = Combined Text (энергия, если есть),
+`heart` = Combined Text (пульс) и остальные поля из списка выше, если добавили.
 
 Сервер склеит образцы с iPhone и часов так же, как «Здоровье» (по часу берёт больший источник; для сна при
 наличии фаз считает только фазы).

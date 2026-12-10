@@ -54,7 +54,9 @@ export function syncSleep(segs: SleepSeg[]): { samples: number; nights: string[]
 // ── Activity: steps / active energy / distance samples, same line format (start|end|value|source).
 // Stored per hour and source; rebuildDaily keeps the biggest source per hour, which is how Health de-duplicates
 // iPhone + Watch.
-export const ACTIVITY: Record<string, string> = { steps: T.steps, energy: T.active, distance: T.distance };
+export const ACTIVITY: Record<string, string> = { steps: T.steps, energy: T.active, distance: T.distance, exercise: T.exercise, flights: T.flights };
+/** Point measurements (averaged per hour, with min/max): pulse from the watch and friends. */
+export const DISCRETE: Record<string, string> = { heart: T.hr, resting: T.rhr, hrv: T.hrv, walkhr: T.walkHr };
 
 /** "1 234", "1,234", "12,5", "0.8 km" → number. */
 export function num(v: string): number | null {
@@ -66,21 +68,23 @@ export function num(v: string): number | null {
 }
 
 export function syncActivity(field: string, text: string): { samples: number; days: string[] } {
-  const type = ACTIVITY[field];
+  const type = ACTIVITY[field] ?? DISCRETE[field];
   if (!type) return { samples: 0, days: [] };
-  const agg = new Map<string, { hour: string; source: string; sum: number; count: number }>();
+  const disc = !ACTIVITY[field];
+  const agg = new Map<string, { hour: string; source: string; sum: number; min: number; max: number; count: number }>();
   let samples = 0;
   for (const line of text.split(/\r?\n/)) {
     const [a, b, value = '', ...rest] = line.split('|').map((x) => x.trim());
     const startMs = Date.parse(a ?? ''), endMs = Date.parse(b ?? '');
     const v = num(value);
     if (!Number.isFinite(startMs) || v === null || v <= 0) continue;
-    if (Number.isFinite(endMs) && endMs - startMs > 2 * 3600000) continue; // day-level totals would break the hourly split
+    if (!disc && Number.isFinite(endMs) && endMs - startMs > 2 * 3600000) continue; // day-level totals would break the hourly split
     const hour = local(startMs).slice(0, 13);
     const source = `Health: ${rest.join('|').trim() || 'iPhone'}`;
     const k = `${hour}|${source}`;
-    const g = agg.get(k) ?? { hour, source, sum: 0, count: 0 };
+    const g = agg.get(k) ?? { hour, source, sum: 0, min: v, max: v, count: 0 };
     g.sum += v; g.count++; samples++;
+    g.min = Math.min(g.min, v); g.max = Math.max(g.max, v);
     agg.set(k, g);
   }
   if (!agg.size) return { samples: 0, days: [] };
@@ -92,7 +96,9 @@ export function syncActivity(field: string, text: string): { samples: number; da
     const hours = [...new Set(rows.map((r) => r.hour))];
     db.prepare(`DELETE FROM q_hourly WHERE type = ? AND source IN (${sources.map(() => '?').join(',')}) AND hour IN (${hours.map(() => '?').join(',')})`)
       .run(type, ...sources, ...hours);
-    writeHourly(rows.map((r) => ({ type, hour: r.hour, source: r.source, kind: 'cum', sum: r.sum, min: r.sum, max: r.sum, count: r.count })));
+    writeHourly(rows.map((r) => (disc
+      ? { type, hour: r.hour, source: r.source, kind: 'disc', sum: r.sum, min: r.min, max: r.max, count: r.count }
+      : { type, hour: r.hour, source: r.source, kind: 'cum', sum: r.sum, min: r.sum, max: r.sum, count: r.count })));
   });
   rebuildDaily(days[0], days.at(-1)!);
   return { samples, days };
@@ -102,6 +108,6 @@ export function syncActivity(field: string, text: string): { samples: number; da
 export function syncHealth(data: Record<string, unknown>) {
   const out: Record<string, unknown> = {};
   if (typeof data.sleep === 'string') out.sleep = syncSleep(parseSleepText(data.sleep));
-  for (const f of Object.keys(ACTIVITY)) if (typeof data[f] === 'string') out[f] = syncActivity(f, data[f] as string);
+  for (const f of [...Object.keys(ACTIVITY), ...Object.keys(DISCRETE)]) if (typeof data[f] === 'string') out[f] = syncActivity(f, data[f] as string);
   return out;
 }
