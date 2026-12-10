@@ -88,7 +88,7 @@ button { font: inherit; letter-spacing: inherit; color: inherit; background: non
 .nav svg { width: 14px; height: 14px; }
 .nav:disabled { opacity: .3; pointer-events: none; }
 .now { display: inline-block; margin-top: .25rem; font-size: .9375rem; color: var(--link); font-weight: 500; }
-.now[hidden] { display: none; }
+.now[hidden], .seg[hidden], .nav[hidden] { display: none; }
 
 /* ---- swipeable content pane */
 .viewport { overflow: hidden; touch-action: pan-y; }
@@ -316,6 +316,29 @@ svg.reveal { animation: reveal 320ms var(--ease-out) both; }
 .pager i.on { width: 18px; background: var(--accent); }
 @keyframes pulse { 50% { opacity: .55; } }
 
+/* ---- agent tab */
+.ag { background: var(--card); border-radius: var(--r); margin-top: .625rem; overflow: hidden; }
+.ag .at { padding: .75rem .875rem .625rem; }
+.ag .ah { display: flex; align-items: center; gap: .5rem; justify-content: space-between; margin-bottom: .375rem; font-size: .75rem; color: var(--hint); }
+.ag .rq { font-size: 1.0625rem; line-height: 1.3; font-weight: 600; letter-spacing: -0.015em; white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.ag .rq.open, .ag .rp.open { display: block; -webkit-line-clamp: unset; }
+.ag .rp { margin-top: .5rem; font-size: .875rem; line-height: 1.4; color: var(--sub); white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.ag .tg2 { display: block; padding: .25rem 0 0; color: var(--link); font-size: .8125rem; font-weight: 500; min-height: 1.75rem; text-align: left; }
+.ag .lk { color: var(--link); font-weight: 500; font-size: .8125rem; display: inline-flex; align-items: center; min-height: 2.75rem; padding: 0 .25rem; }
+.ag .pri { padding: .625rem .875rem; box-shadow: inset 0 .5px 0 var(--sep); }
+.ag .pt { font-size: .9375rem; line-height: 1.3; font-weight: 500; overflow-wrap: anywhere; }
+.ag .pt small { color: var(--hint); font-weight: 400; font-size: .75rem; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; margin-left: .25rem; }
+.ag .pm { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .5rem; margin-top: .25rem; }
+.ag .nt { font-size: .75rem; color: var(--sub); margin-top: .125rem; overflow-wrap: anywhere; }
+.ag .dep { display: block; width: 100%; margin-top: .5rem; min-height: 2.75rem; border-radius: 12px; background: var(--accent); color: var(--accent-text); font-weight: 600; font-size: .9375rem; }
+.ag .dep:disabled { opacity: .5; pointer-events: none; }
+.bg { display: inline-flex; align-items: center; gap: .3125rem; padding: .125rem .5rem; border-radius: 999px; font-size: .75rem; font-weight: 600; background: var(--fill); color: var(--sub); white-space: nowrap; }
+.bg.ok { color: var(--good); background: color-mix(in srgb, var(--good) 14%, transparent); }
+.bg.err { color: var(--bad); background: color-mix(in srgb, var(--bad) 14%, transparent); }
+.bg.run { color: var(--link); background: color-mix(in srgb, var(--link) 14%, transparent); }
+.bg.run::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; animation: pulse 1.6s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .bg.run::before { animation: none; } }
+
 /* ---- accessibility */
 @media (prefers-reduced-motion: reduce) {
   .press:active { transform: none; }
@@ -428,6 +451,7 @@ svg.reveal { animation: reveal 320ms var(--ease-out) both; }
       return d;
     }).catch(function (e) {
       if (my !== seq) return;
+      if (state.s === 'agent' && /bad view/.test(e.message)) { state.s = 'home'; state.o = 0; return load(opts); } // the agent tab was switched off
       showError(e.message);
     }).then(function (d) { if (my === seq) $('pane').classList.remove('busy'); return d; });
   }
@@ -534,10 +558,12 @@ svg.reveal { animation: reveal 320ms var(--ease-out) both; }
       seg.appendChild(b);
     });
     $('thumb').style.transform = 'translateX(' + (idx * 100) + '%)';
+    var np = state.s === 'agent' || !!(data && data.noPeriod);
+    seg.hidden = np; $('prev').hidden = np; $('next').hidden = np;
     var all = state.k === 'all';
     $('prev').disabled = all || (data && data.v.k === state.k && data.v.o === state.o && !data.hasOlder);
     $('next').disabled = all || state.o === 0;
-    $('now').hidden = state.o === 0;
+    $('now').hidden = np || state.o === 0;
     if (tg && tg.BackButton && !sheetOpen) { if (state.o > 0) tg.BackButton.show(); else tg.BackButton.hide(); }
   }
 
@@ -583,6 +609,7 @@ svg.reveal { animation: reveal 320ms var(--ease-out) both; }
     if (d.hyp) body.appendChild(hypCard(d.hyp));
     if (d.chart && (d.chart.y.some(function (v) { return v > 0; }) || (d.chart.hiv || []).some(function (v) { return v > 0; }))) body.appendChild(chartCard(d.chart, d.color));
     if (d.blocks.length) { var bl = el('div', 'blocks'); renderBlocks(d.blocks, bl); body.appendChild(bl); }
+    if (d.agent) renderAgent(d.agent, body);
     if (anim) { countUp(body); if (anim === true) stagger(body); }
     renderFoot();
   }
@@ -1276,6 +1303,93 @@ svg.reveal { animation: reveal 320ms var(--ease-out) both; }
     body.appendChild(box);
   }
 
+  // ---------------------------------------------------------------- agent tab
+  // All text from the server goes through textContent only; links open only if they point at github.com.
+  var agOpen = {}, agBusy = {};
+  function ghOpen(url) {
+    if (typeof url !== 'string' || url.indexOf('https://github.com/') !== 0) return;
+    if (tg && tg.openLink) tg.openLink(url); else window.open(url, '_blank', 'noopener');
+  }
+  function ghLink(label, url) {
+    if (typeof url !== 'string' || url.indexOf('https://github.com/') !== 0) return null;
+    var a = el('button', 'lk press', label); a.type = 'button';
+    a.onclick = function (e) { e.stopPropagation(); ghOpen(url); };
+    return a;
+  }
+  function agAgo(iso) {
+    var t = Date.parse(iso); if (!t) return '';
+    var m = Math.max(0, Math.round((Date.now() - t) / 60000));
+    if (m < 1) return 'только что';
+    if (m < 60) return m + ' мин назад';
+    var h = Math.round(m / 60); if (h < 24) return h + ' ч назад';
+    var d = Math.round(h / 24); if (d < 7) return d + ' дн назад';
+    return new Date(t).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' });
+  }
+  var TASK_ST = { sent: ['отправлено', ''], running: ['выполняется', 'run'], done: ['готово', 'ok'], failed: ['ошибка', 'err'], stale: ['нет ответа', 'err'] };
+  var PR_ST = { open: ['ждёт', ''], deploying: ['выкатывается…', 'run'], merged: ['смержен, выкатывается', 'run'], deployed: ['выкачено ✓', 'ok'], deploy_failed: ['деплой упал', 'err'], manual: ['вручную', ''], stale: ['неизвестно', ''] };
+  function badge(map, st) { var m = map[st] || [String(st || '?'), '']; return el('span', 'bg' + (m[1] ? ' ' + m[1] : ''), m[0]); }
+  /** Clamped text that expands on tap, only if it really overflows. */
+  function clamped(cls, text, key, tid) {
+    var wrap = el('div'), t = el('div', cls + (agOpen[key] ? ' open' : ''), text);
+    wrap.appendChild(t);
+    var more = el('button', 'tg2 press', agOpen[key] ? 'Свернуть' : 'Показать полностью'); more.type = 'button'; more.hidden = true;
+    more.onclick = function () { agOpen[key] = !agOpen[key]; t.classList.toggle('open', !!agOpen[key]); more.textContent = agOpen[key] ? 'Свернуть' : 'Показать полностью'; haptic(); };
+    wrap.appendChild(more);
+    requestAnimationFrame(function () { if (agOpen[key] || t.scrollHeight > t.clientHeight + 1) more.hidden = false; });
+    return wrap;
+  }
+  function deployPR(pr, btn) {
+    var q = 'Смержить ' + pr.repo + '#' + pr.number + ' в main и выкатить в прод?';
+    var go = function () {
+      var key = pr.repo + '#' + pr.number;
+      if (agBusy[key]) return;
+      agBusy[key] = true; btn.disabled = true;
+      post('/api/agent/deploy?repo=' + encodeURIComponent(pr.repo) + '&pr=' + encodeURIComponent(pr.number)).then(function () {
+        try { tg && tg.HapticFeedback && tg.HapticFeedback.notificationOccurred('success'); } catch (e) {}
+        pr.state = 'deploying'; pr.note = null; delete agBusy[key]; if (data) render();
+      }).catch(function (e) {
+        delete agBusy[key]; btn.disabled = false;
+        if (tg && tg.showAlert) tg.showAlert(e.message); else alert(e.message);
+      });
+    };
+    if (tg && tg.showConfirm) tg.showConfirm(q, function (ok) { if (ok) go(); }); else if (confirm(q)) go();
+  }
+  function prRow(pr) {
+    var r = el('div', 'pri');
+    var t = el('div', 'pt', pr.repo + '#' + pr.number + ' · ' + (pr.title || ''));
+    if (pr.sha) t.appendChild(el('small', '', pr.sha));
+    r.appendChild(t);
+    var m = el('div', 'pm'); m.appendChild(badge(PR_ST, pr.state));
+    var a = ghLink('PR ↗', pr.url); if (a) m.appendChild(a);
+    var b = ghLink('Деплой ↗', pr.run); if (b) m.appendChild(b);
+    r.appendChild(m);
+    if (pr.note && (pr.state === 'deploy_failed' || pr.state === 'manual' || pr.state === 'stale')) r.appendChild(el('div', 'nt', pr.note));
+    if (pr.wip) r.appendChild(el('div', 'nt', '[WIP] — тесты не прошли'));
+    else if (pr.state === 'open' || pr.state === 'deploy_failed' || pr.state === 'stale') {
+      var d = el('button', 'dep press', '🚀 Деплоить'); d.type = 'button';
+      if (agBusy[pr.repo + '#' + pr.number]) d.disabled = true;
+      d.onclick = function () { deployPR(pr, d); };
+      r.appendChild(d);
+    }
+    return r;
+  }
+  function renderAgent(ag, body) {
+    var tasks = ag && ag.tasks || [];
+    if (!tasks.length) { body.appendChild(el('div', 'empty', 'Пока нет задач. Скажи боту «Клод, …» — голосом, текстом или через Siri — и задача появится здесь.')); return; }
+    tasks.forEach(function (tk) {
+      var c = el('div', 'ag');
+      var top = el('div', 'at'), h = el('div', 'ah');
+      h.appendChild(el('span', '', agAgo(tk.at))); h.appendChild(badge(TASK_ST, tk.status));
+      top.appendChild(h);
+      top.appendChild(clamped('rq', tk.text || '', 'q' + tk.id));
+      if (tk.reply) top.appendChild(clamped('rp', tk.reply, 'r' + tk.id));
+      var l = ghLink('Запуск ↗', tk.run); if (l) top.appendChild(l);
+      c.appendChild(top);
+      (tk.prs || []).forEach(function (pr) { c.appendChild(prRow(pr)); });
+      body.appendChild(c);
+    });
+  }
+
   // ---------------------------------------------------------------- live updates (long poll)
   // Long poll on the Mac; in the cloud /api/wait answers at once, so wait between checks.
   function poll() {
@@ -1298,7 +1412,7 @@ svg.reveal { animation: reveal 320ms var(--ease-out) both; }
     function rubberband(over, dim) { var c = 0.55; return (over * dim * c) / (dim + c * Math.abs(over)); }
     function canGo(dx) { return canSection(dx > 0 ? 1 : -1); }
     vp.addEventListener('pointerdown', function (e) {
-      if (e.pointerType === 'mouse' || e.target.closest('svg.ch, .tw, summary, .mini, .rf, .bt, .dge button')) return;
+      if (e.pointerType === 'mouse' || e.target.closest('svg.ch, .tw, summary, .mini, .rf, .bt, .dge button, .ag button')) return;
       start = { x: e.clientX, y: e.clientY, id: e.pointerId, base: paneSpring.x }; // grab from the live position
       locked = null; hist = [{ x: e.clientX, t: e.timeStamp }];
     });

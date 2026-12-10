@@ -18,6 +18,12 @@ import * as B from '../plan/budget.ts';
 import * as M from '../plan/money.ts';
 import { addDays } from '../lib/time.ts';
 import { getDigest } from '../plan/digest.ts';
+import { agentEnabled } from '../plan/agent.ts';
+import { listTasks } from '../plan/agent-tasks.ts';
+
+/** Mini App tabs: the stats sections plus the external agent's tab (not a stats section: no periods). */
+export type AppSection = Section | 'agent';
+const AGENT_TAB: [AppSection, string] = ['agent', '🤖 Агент'];
 
 const PAGE = path.join(import.meta.dirname, 'index.html');
 const VALID_SECTIONS = new Set(SECTIONS.map(([s]) => s));
@@ -30,7 +36,10 @@ onUpdate(() => { version++; for (const w of waiters) w(); waiters.clear(); });
 const NOW_PREV: Record<string, [string, string]> = { day: ['Сегодня', 'вчера'], week: ['На этой неделе', 'прошлую неделю'], month: ['В этом месяце', 'прошлый месяц'], year: ['В этом году', 'прошлый год'] };
 
 /** With fallback, an empty current period opens the previous one (with a notice) instead of a blank page. */
-export function view(section: Section, kind: PeriodKind, offset: number, ver = version, fallback = false): ReturnType<typeof viewExact> & { notice?: string } {
+export function view(section: Section, kind: PeriodKind, offset: number, ver?: number, fallback?: boolean): ReturnType<typeof viewExact> & { notice?: string };
+export function view(section: AppSection, kind: PeriodKind, offset: number, ver?: number, fallback?: boolean): (ReturnType<typeof viewExact> & { notice?: string }) | ReturnType<typeof agentView>;
+export function view(section: AppSection, kind: PeriodKind, offset: number, ver = version, fallback = false): (ReturnType<typeof viewExact> & { notice?: string }) | ReturnType<typeof agentView> {
+  if (section === 'agent') return agentView(ver);
   const v = viewExact(section, kind, offset, ver);
   if (!fallback || offset !== 0 || !v.empty || !NOW_PREV[kind] || !v.hasOlder) return v;
   const pv = viewExact(section, kind, 1, ver);
@@ -54,7 +63,7 @@ function viewExact(section: Section, kind: PeriodKind, offset: number, ver = ver
     period: sc.period.label,
     from: sc.period.from, to: sc.period.to, days: sc.period.days,
     hasOlder: kind !== 'all' && sc.period.from > earliest,
-    sections: ((avail) => SECTIONS.filter(([s]) => avail.includes(s)))(availableSections()),
+    sections: appSections(),
     kinds: KINDS,
     kpis: sc.kpis.map((k) => ({ l: k.label, v: k.value, d: k.delta == null || !Number.isFinite(k.delta) ? null : k.delta, g: k.goodWhenUp ?? null, n: k.note || null, s: k.sheet || null })),
     color: COLORS[section],
@@ -69,6 +78,24 @@ function viewExact(section: Section, kind: PeriodKind, offset: number, ver = ver
     digests: section === 'home' && offset === 0 ? { morning: getDigest('morning'), evening: getDigest('evening') } : null,
     np: np ? `${np.artist} — ${np.title}` : null,
     sync,
+  };
+}
+
+function appSections(): [AppSection, string][] {
+  const stats: [AppSection, string][] = SECTIONS.filter(([s]) => availableSections().includes(s));
+  return agentEnabled() ? [...stats, AGENT_TAB] : stats;
+}
+
+/** The "🤖 Агент" tab: the agent's tasks with their pull requests and deploys; no periods or charts. */
+function agentView(ver = version) {
+  const sync = Q.syncTimes();
+  return {
+    v: { s: 'agent' as const, k: 'day' as PeriodKind, o: 0 },
+    ver, title: '🤖 Агент', period: '', noPeriod: true, hasOlder: false,
+    sections: appSections(), kinds: KINDS, kpis: [], blocks: [], color: COLORS.home,
+    summary: null, hyp: null, chart: null, plan: null, empty: null, routines: null, money: null, digests: null,
+    np: null, sync,
+    agent: { tasks: listTasks() },
   };
 }
 
@@ -182,9 +209,10 @@ export function authorize(header: string | undefined, botToken: string): { code:
 }
 
 /** Parses and validates /api/view parameters. */
-export function viewParams(url: URL): { s: Section; k: PeriodKind; o: number } | null {
-  const s = url.searchParams.get('s') as Section, k = url.searchParams.get('k') as PeriodKind;
+export function viewParams(url: URL): { s: AppSection; k: PeriodKind; o: number } | null {
+  const s = url.searchParams.get('s') as AppSection, k = url.searchParams.get('k') as PeriodKind;
   const o = Math.max(0, Math.min(500, Number(url.searchParams.get('o')) || 0));
+  if (s === 'agent') return agentEnabled() ? { s, k: 'day', o: 0 } : null; // one view: no periods
   return VALID_SECTIONS.has(s) && VALID_KINDS.has(k) ? { s, k, o } : null;
 }
 

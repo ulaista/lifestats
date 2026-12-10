@@ -22,6 +22,7 @@ import { syncDb, kvGet, kvSet, writes } from '../db.ts';
 import { view, viewParams, authorize, json, SECURITY, routineAction, itemAction } from '../app/server.ts';
 import { transcribe } from '../plan/voice.ts';
 import { replyAllowed } from '../plan/agent.ts';
+import { deployPr } from '../plan/agent-tasks.ts';
 import { Bot } from '../bot/bot.ts';
 import { ingestHealthExport, isHealthExport } from '../import/healthexport.ts';
 import { ingestHealthAutoExport } from '../import/hae.ts';
@@ -201,11 +202,13 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       const want = process.env.AGENT_REPLY_TOKEN ?? '';
       // A short key is refused outright: this one is meant to be long and random (openssl rand -hex 32).
       if (want.length < 24 || !safeEqual(bearer(req), want)) return json(res, 403, { error: 'forbidden' });
-      let text = '';
-      try { text = String(JSON.parse(await body(req, 20_000)).text ?? '').trim(); } catch { return json(res, 400, { error: 'bad request' }); }
-      if (!text) return json(res, 400, { error: 'empty' });
+      let report: unknown;
+      try { report = JSON.parse(await body(req, 40_000)); } catch { return json(res, 400, { error: 'bad request' }); }
+      if (!report || typeof report !== 'object') return json(res, 400, { error: 'bad request' });
       if (!replyAllowed()) return json(res, 429, { error: 'too many messages' });
-      return json(res, 200, { ok: await bot.agentReply(text) });
+      const r = await bot.agentReply(report);
+      bump(); // the "🤖 Агент" tab shows the new status
+      return json(res, 200, { ok: r.ok });
     }
 
     if (path === '/tick') {
@@ -263,6 +266,17 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       return json(res, 200, { digest: d });
     }
 
+    // "🚀 Деплоить" in the Mini App's agent tab (the owner only, via initData).
+    if (path === '/api/agent/deploy' && req.method === 'POST') {
+      const denied = authorize(req.headers.authorization, TOKEN);
+      if (denied) return json(res, denied.code, { error: denied.error });
+      const repo = String(url.searchParams.get('repo') ?? ''), number = Number(url.searchParams.get('pr'));
+      if (!/^[A-Za-z0-9_.-]{1,100}$/.test(repo) || !Number.isInteger(number) || number <= 0) return json(res, 400, { error: 'bad request' });
+      const r = await deployPr(repo, number);
+      bump();
+      return r.ok ? json(res, 200, { ok: true, message: r.message }) : json(res, 409, { error: r.message });
+    }
+
     if (path === '/api/routine' && req.method === 'POST') {
       const denied = authorize(req.headers.authorization, TOKEN);
       if (denied) return json(res, denied.code, { error: denied.error });
@@ -285,10 +299,11 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
         // Screens only change when data does: keep built ones per data version (and day) in this instance.
         const fb = url.searchParams.get('fb') === '1', ver = dataVersion();
         const key = `${v.s}|${v.k}|${v.o}|${fb ? 1 : 0}|${ver}|${new Date().toLocaleDateString('sv-SE')}`;
-        let out = viewCache.get(key);
+        // The agent tab shows "stale" states by the clock, so it is never cached.
+        let out = v.s === 'agent' ? undefined : viewCache.get(key);
         if (!out) {
           out = JSON.stringify(view(v.s, v.k, v.o, ver, fb));
-          viewCache.set(key, out);
+          if (v.s !== 'agent') viewCache.set(key, out);
           if (viewCache.size > 60) viewCache.delete(viewCache.keys().next().value!);
         }
         res.writeHead(200, { ...SECURITY, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });

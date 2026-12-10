@@ -22,15 +22,16 @@ const WORKFLOW_RE = /^[A-Za-z0-9_.-]+\.ya?ml$/;
 const MAX_TEXT = 2000;
 const HOUR = 3_600_000;
 
-export interface AgentConfig { repo: string; workflow: string; ref: string; token: string; maxPerHour: number }
+export interface AgentConfig { repo: string; workflow: string; deployWorkflow: string; ref: string; token: string; maxPerHour: number }
 
 export function agentConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig | null {
   const repo = (env.AGENT_GH_REPO ?? '').trim(), token = (env.AGENT_GH_TOKEN ?? '').trim();
   const workflow = (env.AGENT_GH_WORKFLOW ?? '').trim() || 'agent.yml';
+  const deployWorkflow = (env.AGENT_GH_DEPLOY_WORKFLOW ?? '').trim() || 'deploy.yml';
   const ref = (env.AGENT_GH_REF ?? '').trim() || 'main';
-  if (!repo || !token || !REPO_RE.test(repo) || !WORKFLOW_RE.test(workflow) || /\s/.test(ref)) return null;
+  if (!repo || !token || !REPO_RE.test(repo) || !WORKFLOW_RE.test(workflow) || !WORKFLOW_RE.test(deployWorkflow) || /\s/.test(ref)) return null;
   const max = Number(env.AGENT_MAX_PER_HOUR);
-  return { repo, workflow, ref, token, maxPerHour: Number.isFinite(max) && max > 0 ? Math.floor(max) : 10 };
+  return { repo, workflow, deployWorkflow, ref, token, maxPerHour: Number.isFinite(max) && max > 0 ? Math.floor(max) : 10 };
 }
 
 export const agentEnabled = () => agentConfig() !== null;
@@ -47,11 +48,11 @@ export function isForwarded(msg: Record<string, unknown> | null | undefined): bo
   return Boolean(msg && (msg.forward_origin || msg.forward_from || msg.forward_from_chat || msg.forward_sender_name || msg.forward_date));
 }
 
-/** The agent's answers (POST /agent/reply): at most 60 messages an hour, in case its key leaks. */
+/** The agent's reports (POST /agent/reply): at most 120 an hour (3–4 per task), in case its key leaks. */
 export function replyAllowed(now = Date.now()): boolean {
   let times: number[] = [];
   try { const v = JSON.parse(kvGet('agent:replies') || '[]'); if (Array.isArray(v)) times = v.map(Number); } catch { /* reset */ }
-  const r = rateCheck(times, now, 60);
+  const r = rateCheck(times, now, 120);
   if (r.ok) kvSet('agent:replies', JSON.stringify([...r.kept, now]));
   return r.ok;
 }
@@ -69,8 +70,11 @@ function loadTimes(): number[] {
 
 export type DispatchResult = { ok: true } | { ok: false; error: string };
 
-/** Starts the agent's workflow with the request as its `text` input. */
-export async function dispatchAgent(text: string, cfg = agentConfig(), fetchImpl: typeof fetch = fetch, now = Date.now()): Promise<DispatchResult> {
+/**
+ * Starts the agent's workflow with the request as its `text` input (and `task`, the Mini App card's id,
+ * when given — the workflow reports the task's progress back to POST /agent/reply).
+ */
+export async function dispatchAgent(text: string, cfg = agentConfig(), fetchImpl: typeof fetch = fetch, now = Date.now(), task?: string): Promise<DispatchResult> {
   if (!cfg) return { ok: false, error: 'агент не подключён' };
   const request = text.trim().slice(0, MAX_TEXT);
   if (!request) return { ok: false, error: 'пустой запрос' };
@@ -78,8 +82,12 @@ export async function dispatchAgent(text: string, cfg = agentConfig(), fetchImpl
   const rate = rateCheck(loadTimes(), now, cfg.maxPerHour);
   if (!rate.ok) return { ok: false, error: `лимит ${cfg.maxPerHour} запусков в час, попробуй позже` };
   kvSet('agent:runs', JSON.stringify([...rate.kept, now]));
+  return dispatchWorkflow(cfg, cfg.workflow, task ? { text: request, task } : { text: request }, fetchImpl);
+}
 
-  const url = `https://api.github.com/repos/${cfg.repo}/actions/workflows/${encodeURIComponent(cfg.workflow)}/dispatches`;
+/** POST …/actions/workflows/<workflow>/dispatches; errors are readable and never include the token. */
+export async function dispatchWorkflow(cfg: AgentConfig, workflow: string, inputs: Record<string, string>, fetchImpl: typeof fetch = fetch): Promise<DispatchResult> {
+  const url = `https://api.github.com/repos/${cfg.repo}/actions/workflows/${encodeURIComponent(workflow)}/dispatches`;
   let res: Response;
   try {
     res = await fetchImpl(url, {
@@ -91,7 +99,7 @@ export async function dispatchAgent(text: string, cfg = agentConfig(), fetchImpl
         'Content-Type': 'application/json',
         'User-Agent': 'lifestats',
       },
-      body: JSON.stringify({ ref: cfg.ref, inputs: { text: request } }),
+      body: JSON.stringify({ ref: cfg.ref, inputs }),
       signal: AbortSignal.timeout(10_000),
     });
   } catch (e) {
@@ -103,7 +111,7 @@ export async function dispatchAgent(text: string, cfg = agentConfig(), fetchImpl
   try { detail = String(((await res.json()) as { message?: unknown }).message ?? '').slice(0, 120); } catch { /* no body */ }
   const why = res.status === 401 || res.status === 403 ? 'токен не подходит или у него нет права Actions'
     : res.status === 404 ? 'репозиторий или workflow не найден'
-    : res.status === 422 ? 'workflow не принимает запуск (нужен workflow_dispatch с полем text)'
+    : res.status === 422 ? 'workflow не принимает запуск (нужен workflow_dispatch с этими полями)'
     : `GitHub ответил ${res.status}`;
   return { ok: false, error: detail ? `${why}: ${detail}` : why };
 }

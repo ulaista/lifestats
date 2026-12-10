@@ -30,6 +30,7 @@ import * as M from '../plan/money.ts';
 import { transcribe, voiceEnabled } from '../plan/voice.ts';
 import { feedKey } from '../plan/ics.ts';
 import { agentEnabled, agentRequest, dispatchAgent, isForwarded } from '../plan/agent.ts';
+import { applyReport, createTask, deployPr, failTask, newTaskId } from '../plan/agent-tasks.ts';
 
 const COMMANDS: [string, string][] = [
   ['plan', 'План на сегодня'], ['tasks', 'Все задачи'], ['money', 'Расходы за месяц'], ['calendar', 'Связь с Календарём iPhone'], ['routines', 'Регулярные действия'], ['app', 'Открыть дашборд'], ['menu', 'Дашборд в чате'], ['today', 'Сегодня текстом'], ['week', 'Неделя'], ['month', 'Месяц'], ['year', 'Год'], ['all', 'За всё время'],
@@ -252,6 +253,7 @@ export class Bot {
     const chatId = q.message.chat.id;
     if (typeof q.data === 'string' && q.data.startsWith('p|')) return this.onPlanButton(q);
     if (typeof q.data === 'string' && q.data.startsWith('r|')) return this.onRoutineButton(q);
+    if (typeof q.data === 'string' && q.data.startsWith('ag|')) return this.onAgentButton(q);
     if (typeof q.data === 'string' && q.data.startsWith('m|del|')) {
       let note = 'Удалено';
       try { M.deleteExpense(Number(q.data.slice(6))); } catch (e) { note = (e as Error).message; }
@@ -435,23 +437,56 @@ export class Bot {
    * Callers pass only the owner's own words — never forwarded content.
    */
   private async toAgent(chatId: number, request: string, prefix = ''): Promise<{ ok: boolean; text: string }> {
-    const r = await dispatchAgent(request);
-    const text = r.ok ? '🤖 Передал Claude-агенту. Ответ придёт сюда через пару минут.' : `⚠️ Не смог передать Claude-агенту: ${r.error}`;
+    const id = newTaskId();
+    createTask(id, request);
+    const r = await dispatchAgent(request, undefined, undefined, undefined, id);
+    if (!r.ok) failTask(id, r.error);
+    const text = r.ok ? '🤖 Передал Claude-агенту. Ответ придёт сюда через пару минут, ход — во вкладке «🤖 Агент».' : `⚠️ Не смог передать Claude-агенту: ${r.error}`;
     if (!r.ok) console.warn('[agent]', r.error);
     // The agent is already running: a failed chat message must not look like a failed dispatch (and be retried).
     await this.send(chatId, `${prefix}${esc(text)}`).catch((e) => console.warn('[agent] chat', (e as Error).message));
     return { ok: r.ok, text };
   }
 
-  /** An answer from the external agent (POST /agent/reply) — plain text to the owner. */
-  async agentReply(text: string) {
+  /**
+   * A report from the external agent (POST /agent/reply): updates its card in the Mini App and, when it
+   * has text, messages the owner — with a "Деплоить" button per new pull request (two-step, see onAgentButton).
+   */
+  async agentReply(body: unknown) {
+    const r = applyReport(body);
     const owner = this.owner;
-    if (!owner) return false;
+    if (!owner || !r.text) return { ok: r.ok, changed: r.prs.length > 0 || Boolean(r.deploy) };
     // Cut the raw text before escaping (a cut "&amp;" would break HTML parsing). Telegram counts the
     // message after parsing, so 3900 raw characters always fit its 4096 limit.
-    const cut = text.length > 3900 ? text.slice(0, 3900) + '\n…(обрезано)' : text;
-    try { await this.send(owner, esc(cut)); return true; }
-    catch (e) { console.warn('[agent] reply', (e as Error).message); return false; }
+    const cut = r.text.length > 3900 ? r.text.slice(0, 3900) + '\n…(обрезано)' : r.text;
+    const buttons = r.prs.filter((p) => !p.wip).map((p) => ({ text: `🚀 Деплоить ${p.repo}#${p.number}`, callback_data: `ag|d|${p.repo}|${p.number}` }))
+      .filter((b) => Buffer.byteLength(b.callback_data) <= 64).map((b) => [b]);
+    try {
+      await this.send(owner, esc(cut), buttons.length ? { reply_markup: { inline_keyboard: buttons } } : undefined);
+      return { ok: true, changed: true };
+    } catch (e) { console.warn('[agent] reply', (e as Error).message); return { ok: false, changed: true }; }
+  }
+
+  /** "🚀 Деплоить" in the chat: first a confirmation, so one stray tap never ships to production. */
+  private async onAgentButton(q: any) {
+    const answer = (text?: string) => this.tg.call('answerCallbackQuery', { callback_query_id: q.id, ...(text ? { text } : {}) }).catch(() => {});
+    const edit = (text: string, markup?: unknown) => this.tg.call('editMessageText', { chat_id: q.message.chat.id, message_id: q.message.message_id, text, parse_mode: 'HTML', ...(markup ? { reply_markup: markup } : {}) }).catch(() => {});
+    const [, act, repo, n] = String(q.data).split('|');
+    if (act === 'n') { await answer('Отменено'); return edit('Деплой отменён.'); }
+    const number = Number(n);
+    if (!repo || !Number.isInteger(number)) return answer();
+    if (act === 'd') {
+      await answer();
+      return this.send(q.message.chat.id, `🚀 Смержить <b>${esc(repo)}#${number}</b> в main и выкатить в прод?`, {
+        reply_markup: { inline_keyboard: [[{ text: '✅ Да, выкатить', callback_data: `ag|y|${repo}|${number}` }, { text: 'Отмена', callback_data: 'ag|n' }]] },
+      });
+    }
+    if (act === 'y') {
+      const r = await deployPr(repo, number);
+      await answer(r.ok ? 'Запустил' : r.message.slice(0, 190));
+      return edit(r.ok ? `🚀 ${esc(r.message)}` : `⚠️ Не запустил деплой: ${esc(r.message)}`);
+    }
+    return answer();
   }
 
   private async claudeCommand(chatId: number, text: string) {
