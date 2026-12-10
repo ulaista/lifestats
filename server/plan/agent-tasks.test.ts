@@ -1,7 +1,7 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { db, kvSet, kvGet } from '../db.ts';
-import { createTask, applyReport, deployPr, listTasks } from './agent-tasks.ts';
+import { createTask, applyReport, deployPr, listTasks, pendingQuestion, continueTask, spokenAnswer, confirmOp, declineOp } from './agent-tasks.ts';
 import type { AgentConfig } from './agent.ts';
 
 const cfg: AgentConfig = { repo: 'me/agent', workflow: 'agent.yml', deployWorkflow: 'deploy.yml', ref: 'main', token: 'SECRET-TOKEN', maxPerHour: 100 };
@@ -303,4 +303,90 @@ test('deployPr: one deploy per repository at a time', async () => {
   assert.equal((await deployPr('other', 8, cfg, f, T0 + MIN)).ok, true); // another repo is fine
   assert.equal((await deployPr('app', 8, cfg, f, T0 + 31 * MIN)).ok, true); // after the first one went stale
   assert.equal(calls.length, 3);
+});
+
+test('question: agent asks, owner answers, the same task continues', () => {
+  const id = tid();
+  createTask(id, 'добавь тёмную тему', T0);
+  applyReport({ task: id, status: 'running' }, cfg, T0);
+  const r = applyReport({ task: id, status: 'question', text: '❓ В каком проекте: app или other-app?' }, cfg, T0 + MIN);
+  assert.equal(r.question, id);
+  assert.equal(taskRow(id).status, 'question');
+  assert.equal(pendingQuestion(T0 + 2 * MIN), id);
+  assert.equal(pendingQuestion(T0 + 3 * 60 * MIN), null); // older than 2 hours: a new request is a new task
+  const req = continueTask(id, 'в app', T0 + 2 * MIN)!;
+  assert.match(req, /Исходный запрос: добавь тёмную тему/);
+  assert.match(req, /Твой вопрос: В каком проекте: app или other-app\?/);
+  assert.match(req, /Ответ пользователя: в app/);
+  assert.ok(req.length <= 2000);
+  assert.equal(taskRow(id).status, 'sent');
+  assert.equal(pendingQuestion(T0 + 3 * MIN), null);
+  assert.equal(continueTask(id, 'ещё раз', T0 + 3 * MIN), null); // not waiting any more
+  // A question never goes stale and never comes from a finished task.
+  applyReport({ task: id, status: 'done', text: 'готово' }, cfg, T0 + 4 * MIN);
+  assert.equal(applyReport({ task: id, status: 'question', text: '?' }, cfg, T0 + 5 * MIN).question, undefined);
+});
+
+test('applyReport: a PR in a project without the deploy button is "manual"', () => {
+  const id = seed({ repo: 'other-app', url: 'https://github.com/me/other-app/pull/3', number: 3, deployable: false });
+  assert.equal(state('other-app', 3), 'manual');
+  const t = listTasks(T0).find((x) => x.id === id)!;
+  assert.match(t.prs[0].note!, /GitHub/);
+  seed(); // deployable by default (old reports have no flag)
+  assert.equal(state('app', 7), 'open');
+});
+
+test('spokenAnswer: only an explicit "ответ" continues a waiting task', () => {
+  assert.equal(spokenAnswer('ответ: в app'), 'в app');
+  assert.equal(spokenAnswer('Ответ, второй вариант'), 'второй вариант');
+  assert.equal(spokenAnswer('ответ — да'), 'да');
+  assert.equal(spokenAnswer('запиши идею'), null);
+  assert.equal(spokenAnswer('ответь клиенту'), null);
+  assert.equal(spokenAnswer('ответ сервера падает, почини'), null);
+  assert.equal(spokenAnswer('ответ:'), null);
+});
+
+test('ops: pending operations from the own run of the task, confirm once, report only for a running one', async () => {
+  const id = tid();
+  createTask(id, 'удали старый репо', T0);
+  const run = 'https://github.com/me/agent/actions/runs/777';
+  // Ops from another run are ignored.
+  assert.equal(applyReport({ task: id, status: 'done', run, opsRun: '778', ops: [{ id: 'aaaaaaaa', title: 'x' }] }, cfg, T0).ops.length, 0);
+  const r = applyReport({ task: id, status: 'done', run, opsRun: '777', ops: [{ id: 'deadbeef', title: 'УДАЛИТЬ репозиторий me/old' }, { id: 'BAD', title: 'y' }, { id: 'cafebabe' }] }, cfg, T0);
+  assert.deepEqual(r.ops, [{ run: '777', id: 'deadbeef', title: 'УДАЛИТЬ репозиторий me/old' }]);
+  // A repeated report doesn't duplicate.
+  assert.equal(applyReport({ task: id, status: 'done', run, opsRun: '777', ops: [{ id: 'deadbeef', title: 'другое' }] }, cfg, T0).ops.length, 0);
+
+  const calls: any[] = [];
+  const ok = (async (url: string, init: any) => { calls.push({ url, body: JSON.parse(init.body) }); return new Response(null, { status: 204 }); }) as typeof fetch;
+  // A result for an op that isn't running changes nothing.
+  assert.equal(applyReport({ op: { run: '777', id: 'deadbeef', state: 'done' } }, cfg, T0).op, undefined);
+  const c1 = await confirmOp('777', 'deadbeef', cfg, ok, T0 + MIN);
+  assert.ok(c1.ok, c1.message);
+  assert.match(calls[0].url, /confirm\.yml\/dispatches$/);
+  assert.deepEqual(calls[0].body.inputs, { run: '777', op: 'deadbeef' });
+  assert.equal((await confirmOp('777', 'deadbeef', cfg, ok, T0 + MIN)).ok, false); // double tap
+  assert.equal(calls.length, 1);
+  assert.deepEqual(applyReport({ op: { run: '777', id: 'deadbeef', state: 'done', note: '✅ удалено' } }, cfg, T0 + 2 * MIN).op, { state: 'done' });
+  const card = listTasks(T0 + 2 * MIN).find((t) => t.id === id)!;
+  assert.deepEqual(card.ops.map((o) => [o.state, o.note]), [['done', '✅ удалено']]);
+});
+
+test('ops: decline, expiry and dispatch failure', async () => {
+  const id = tid();
+  createTask(id, 'влей PR', T0);
+  const run = 'https://github.com/me/agent/actions/runs/900';
+  applyReport({ task: id, status: 'done', run, opsRun: '900', ops: [{ id: '11111111', title: 'Влить PR' }, { id: '22222222', title: 'Архивировать' }, { id: '33333333', title: 'Создать' }] }, cfg, T0);
+  assert.ok(declineOp('900', '11111111', T0));
+  assert.equal(declineOp('900', '11111111', T0), false);
+  assert.equal((await confirmOp('900', '11111111', cfg, fetch, T0)).ok, false);
+  assert.match((await confirmOp('900', '22222222', cfg, fetch, T0 + 25 * 60 * MIN)).message, /устарело/);
+  const fail = (async () => new Response('nope', { status: 500 })) as unknown as typeof fetch;
+  assert.equal((await confirmOp('900', '33333333', cfg, fail, T0 + MIN)).ok, false);
+  const ops = listTasks(T0 + MIN).find((t) => t.id === id)!.ops;
+  assert.deepEqual(ops.map((o) => o.state).sort(), ['declined', 'pending', 'pending']); // failed dispatch → back to pending
+  // A timeout may have started the run: the op stays "running", and "Да" can't run it a second time.
+  const hang = (async () => { throw Object.assign(new Error('t'), { name: 'TimeoutError' }); }) as unknown as typeof fetch;
+  assert.match((await confirmOp('900', '33333333', cfg, hang, T0 + 2 * MIN)).message, /проверь на GitHub/);
+  assert.equal((await confirmOp('900', '33333333', cfg, hang, T0 + 3 * MIN)).message, 'уже выполняется');
 });

@@ -48,7 +48,7 @@ test('agentConfig: off unless repo and token are set and valid', () => {
   assert.ok(agentConfig({ AGENT_GH_REPO: 'me/my.agent', AGENT_GH_TOKEN: 't' }));
   assert.equal(agentConfig({ AGENT_GH_REPO: 'me/agent', AGENT_GH_TOKEN: 't', AGENT_GH_WORKFLOW: '../x' }), null);
   assert.deepEqual(agentConfig({ AGENT_GH_REPO: 'me/agent', AGENT_GH_TOKEN: 't' }),
-    { repo: 'me/agent', workflow: 'agent.yml', deployWorkflow: 'deploy.yml', ref: 'main', token: 't', maxPerHour: 10 });
+    { repo: 'me/agent', workflow: 'agent.yml', deployWorkflow: 'deploy.yml', confirmWorkflow: 'confirm.yml', ref: 'main', token: 't', maxPerHour: 10 });
   assert.equal(agentConfig({ AGENT_GH_REPO: 'me/agent', AGENT_GH_TOKEN: 't', AGENT_MAX_PER_HOUR: '3' })!.maxPerHour, 3);
   assert.equal(agentConfig({ AGENT_GH_REPO: 'me/agent', AGENT_GH_TOKEN: 't', AGENT_MAX_PER_HOUR: 'abc' })!.maxPerHour, 10);
 });

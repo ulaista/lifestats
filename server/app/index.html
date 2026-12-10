@@ -1325,8 +1325,9 @@ svg.reveal { animation: reveal 320ms var(--ease-out) both; }
     var d = Math.round(h / 24); if (d < 7) return d + ' дн назад';
     return new Date(t).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' });
   }
-  var TASK_ST = { sent: ['отправлено', ''], running: ['выполняется', 'run'], done: ['готово', 'ok'], failed: ['ошибка', 'err'], stale: ['нет ответа', 'err'] };
+  var TASK_ST = { sent: ['отправлено', ''], running: ['выполняется', 'run'], question: ['ждёт ответа в чате', 'run'], done: ['готово', 'ok'], failed: ['ошибка', 'err'], stale: ['нет ответа', 'err'] };
   var PR_ST = { open: ['ждёт', ''], deploying: ['выкатывается…', 'run'], merged: ['смержен, выкатывается', 'run'], deployed: ['выкачено ✓', 'ok'], deploy_failed: ['деплой упал', 'err'], manual: ['вручную', ''], stale: ['неизвестно', ''] };
+  var OP_ST = { pending: ['ждёт «Да» в чате', 'run'], running: ['выполняется…', 'run'], done: ['выполнено ✓', 'ok'], failed: ['ошибка', 'err'], declined: ['отклонено', ''], expired: ['устарело', ''], stale: ['неизвестно', ''] };
   function badge(map, st) { var m = map[st] || [String(st || '?'), '']; return el('span', 'bg' + (m[1] ? ' ' + m[1] : ''), m[0]); }
   /** Clamped text that expands on tap, only if it really overflows. */
   function clamped(cls, text, key, tid) {
@@ -1373,6 +1374,16 @@ svg.reveal { animation: reveal 320ms var(--ease-out) both; }
     }
     return r;
   }
+  /** An operation the agent asked to confirm — confirmed in the chat, here only its status. */
+  function opRow(op) {
+    var r = el('div', 'pri');
+    r.appendChild(el('div', 'pt', '⚠️ ' + (op.title || '')));
+    var m = el('div', 'pm'); m.appendChild(badge(OP_ST, op.state));
+    var a = ghLink('Запуск ↗', op.run); if (a) m.appendChild(a);
+    r.appendChild(m);
+    if (op.note) r.appendChild(el('div', 'nt', op.note));
+    return r;
+  }
   function renderAgent(ag, body) {
     var tasks = ag && ag.tasks || [];
     if (!tasks.length) { body.appendChild(el('div', 'empty', 'Пока нет задач. Скажи боту «Клод, …» — голосом, текстом или через Siri — и задача появится здесь.')); return; }
@@ -1386,6 +1397,7 @@ svg.reveal { animation: reveal 320ms var(--ease-out) both; }
       var l = ghLink('Запуск ↗', tk.run); if (l) top.appendChild(l);
       c.appendChild(top);
       (tk.prs || []).forEach(function (pr) { c.appendChild(prRow(pr)); });
+      (tk.ops || []).forEach(function (op) { c.appendChild(opRow(op)); });
       body.appendChild(c);
     });
   }

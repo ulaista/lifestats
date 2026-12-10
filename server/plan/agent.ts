@@ -22,16 +22,17 @@ const WORKFLOW_RE = /^[A-Za-z0-9_.-]+\.ya?ml$/;
 const MAX_TEXT = 2000;
 const HOUR = 3_600_000;
 
-export interface AgentConfig { repo: string; workflow: string; deployWorkflow: string; ref: string; token: string; maxPerHour: number }
+export interface AgentConfig { repo: string; workflow: string; deployWorkflow: string; confirmWorkflow?: string; ref: string; token: string; maxPerHour: number }
 
 export function agentConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig | null {
   const repo = (env.AGENT_GH_REPO ?? '').trim(), token = (env.AGENT_GH_TOKEN ?? '').trim();
   const workflow = (env.AGENT_GH_WORKFLOW ?? '').trim() || 'agent.yml';
   const deployWorkflow = (env.AGENT_GH_DEPLOY_WORKFLOW ?? '').trim() || 'deploy.yml';
+  const confirmWorkflow = (env.AGENT_GH_CONFIRM_WORKFLOW ?? '').trim() || 'confirm.yml';
   const ref = (env.AGENT_GH_REF ?? '').trim() || 'main';
-  if (!repo || !token || !REPO_RE.test(repo) || !WORKFLOW_RE.test(workflow) || !WORKFLOW_RE.test(deployWorkflow) || /\s/.test(ref)) return null;
+  if (!repo || !token || !REPO_RE.test(repo) || !WORKFLOW_RE.test(workflow) || !WORKFLOW_RE.test(deployWorkflow) || !WORKFLOW_RE.test(confirmWorkflow) || /\s/.test(ref)) return null;
   const max = Number(env.AGENT_MAX_PER_HOUR);
-  return { repo, workflow, deployWorkflow, ref, token, maxPerHour: Number.isFinite(max) && max > 0 ? Math.floor(max) : 10 };
+  return { repo, workflow, deployWorkflow, confirmWorkflow, ref, token, maxPerHour: Number.isFinite(max) && max > 0 ? Math.floor(max) : 10 };
 }
 
 export const agentEnabled = () => agentConfig() !== null;
@@ -68,7 +69,8 @@ function loadTimes(): number[] {
   catch { return []; }
 }
 
-export type DispatchResult = { ok: true } | { ok: false; error: string };
+/** `unsure`: no answer from GitHub (timeout, network) — the run may have started anyway. */
+export type DispatchResult = { ok: true } | { ok: false; error: string; unsure?: boolean };
 
 /**
  * Starts the agent's workflow with the request as its `text` input (and `task`, the Mini App card's id,
@@ -103,7 +105,7 @@ export async function dispatchWorkflow(cfg: AgentConfig, workflow: string, input
       signal: AbortSignal.timeout(10_000),
     });
   } catch (e) {
-    return { ok: false, error: `GitHub не ответил (${(e as Error).name})` };
+    return { ok: false, error: `GitHub не ответил (${(e as Error).name})`, unsure: true };
   }
   if (res.status === 204 || res.status === 200) return { ok: true };
 

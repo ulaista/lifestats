@@ -30,7 +30,7 @@ import * as M from '../plan/money.ts';
 import { transcribe, voiceEnabled } from '../plan/voice.ts';
 import { feedKey } from '../plan/ics.ts';
 import { agentEnabled, agentRequest, dispatchAgent, isForwarded } from '../plan/agent.ts';
-import { applyReport, createTask, deployPr, failTask, newTaskId } from '../plan/agent-tasks.ts';
+import { applyReport, confirmOp, continueTask, createTask, declineOp, deployPr, failTask, newTaskId, opTitle, pendingQuestion, spokenAnswer } from '../plan/agent-tasks.ts';
 
 const COMMANDS: [string, string][] = [
   ['plan', 'План на сегодня'], ['tasks', 'Все задачи'], ['money', 'Расходы за месяц'], ['calendar', 'Связь с Календарём iPhone'], ['routines', 'Регулярные действия'], ['app', 'Открыть дашборд'], ['menu', 'Дашборд в чате'], ['today', 'Сегодня текстом'], ['week', 'Неделя'], ['month', 'Месяц'], ['year', 'Год'], ['all', 'За всё время'],
@@ -141,6 +141,9 @@ export class Bot {
     if (isForwarded(msg)) return assistantEnabled() ? this.onForward(chatId, msg) : this.send(chatId, '📨 Пересланные сообщения разбирает ассистент — он не подключён.');
     if (msg.voice || msg.audio || msg.video_note) return this.onVoice(chatId, msg);
     const cmd = /^\/(\w+)/.exec(msg.text ?? '')?.[1]?.toLowerCase();
+    // A reply to the agent's question continues that task — no "Клод, …" needed.
+    const answerTo = !cmd && msg.text ? this.questionTaskOf(msg) : null;
+    if (answerTo) return this.toAgent(chatId, msg.text, '', answerTo);
     // "Клод, …" goes to the external agent (if one is connected) — decided by code, not by the model.
     const forAgent = !cmd && msg.text && agentEnabled() ? agentRequest(msg.text) : null;
     if (forAgent) return this.toAgent(chatId, forAgent);
@@ -436,12 +439,31 @@ export class Bot {
    * Hands an owner's request to the external agent (see plan/agent.ts) and says so in the chat.
    * Callers pass only the owner's own words — never forwarded content.
    */
-  private async toAgent(chatId: number, request: string, prefix = ''): Promise<{ ok: boolean; text: string }> {
-    const id = newTaskId();
-    createTask(id, request);
-    const r = await dispatchAgent(request, undefined, undefined, undefined, id);
+  private async toAgent(chatId: number, request: string, prefix = '', reply: { task: string; msgId: number } | null = null): Promise<{ ok: boolean; text: string }> {
+    const answerTo = reply?.task ?? null;
+    // An answer to the agent's question continues that task: a reply to its message, or "Клод, ответ: …"
+    // (the watch can't reply). Anything else is a new task — tasks never mix by timing alone.
+    const spoken = answerTo ? null : spokenAnswer(request);
+    const target = answerTo ?? (spoken ? pendingQuestion() : null);
+    if ((answerTo || spoken) && !target) {
+      const text = '🤖 Агент сейчас ничего не спрашивает. Новую задачу начни с «Клод, …».';
+      await this.send(chatId, `${prefix}${esc(text)}`).catch(() => {});
+      return { ok: false, text };
+    }
+    const cont = target ? continueTask(target, spoken ?? request) : null;
+    if (target && !cont) {
+      const text = '🤖 На этот вопрос уже ответили. Новую задачу начни с «Клод, …».';
+      await this.send(chatId, `${prefix}${esc(text)}`).catch(() => {});
+      return { ok: false, text };
+    }
+    if (reply) kvSet(`agent:q:${reply.msgId}`, 'done'); // answered: a second reply gets "уже ответили"
+    const id = cont && target ? target : newTaskId();
+    if (!cont) createTask(id, request);
+    const r = await dispatchAgent(cont ?? request, undefined, undefined, undefined, id);
     if (!r.ok) failTask(id, r.error);
-    const text = r.ok ? '🤖 Передал Claude-агенту. Ответ придёт сюда через пару минут, ход — во вкладке «🤖 Агент».' : `⚠️ Не смог передать Claude-агенту: ${r.error}`;
+    const text = !r.ok ? `⚠️ Не смог передать Claude-агенту: ${r.error}`
+      : cont ? '🤖 Передал ответ агенту — он продолжает задачу.'
+      : '🤖 Передал Claude-агенту. Ответ придёт сюда через пару минут, ход — во вкладке «🤖 Агент».';
     if (!r.ok) console.warn('[agent]', r.error);
     // The agent is already running: a failed chat message must not look like a failed dispatch (and be retried).
     await this.send(chatId, `${prefix}${esc(text)}`).catch((e) => console.warn('[agent] chat', (e as Error).message));
@@ -455,16 +477,32 @@ export class Bot {
   async agentReply(body: unknown) {
     const r = applyReport(body);
     const owner = this.owner;
-    if (!owner || !r.text) return { ok: r.ok, changed: r.prs.length > 0 || Boolean(r.deploy) };
+    if (!owner || !r.text) return { ok: r.ok, changed: r.prs.length > 0 || r.ops.length > 0 || Boolean(r.deploy) || Boolean(r.op) };
     // Cut the raw text before escaping (a cut "&amp;" would break HTML parsing). Telegram counts the
     // message after parsing, so 3900 raw characters always fit its 4096 limit.
     const cut = r.text.length > 3900 ? r.text.slice(0, 3900) + '\n…(обрезано)' : r.text;
-    const buttons = r.prs.filter((p) => !p.wip).map((p) => ({ text: `🚀 Деплоить ${p.repo}#${p.number}`, callback_data: `ag|d|${p.repo}|${p.number}` }))
+    const buttons = r.prs.filter((p) => !p.wip && p.deployable).map((p) => ({ text: `🚀 Деплоить ${p.repo}#${p.number}`, callback_data: `ag|d|${p.repo}|${p.number}` }))
       .filter((b) => Buffer.byteLength(b.callback_data) <= 64).map((b) => [b]);
+    // Operations waiting for "Да" (two-step, like the deploy): the button says what will happen.
+    for (const o of r.ops) {
+      const data = `ag|o|${o.run}|${o.id}`;
+      const line = o.title.split('\n')[0];
+      if (Buffer.byteLength(data) <= 64) buttons.push([{ text: `⚠️ ${line.length > 48 ? line.slice(0, 47) + '…' : line}`, callback_data: data }]);
+    }
+    const hint = r.question ? '\n\n<i>Ответь на это сообщение (текстом или голосом) или скажи «Клод, ответ: …» — агент продолжит.</i>' : '';
     try {
-      await this.send(owner, esc(cut), buttons.length ? { reply_markup: { inline_keyboard: buttons } } : undefined);
+      const sent = await this.send(owner, esc(cut) + hint, buttons.length ? { reply_markup: { inline_keyboard: buttons } } : undefined) as { message_id?: number };
+      if (r.question && sent?.message_id) kvSet(`agent:q:${sent.message_id}`, r.question);
       return { ok: true, changed: true };
     } catch (e) { console.warn('[agent] reply', (e as Error).message); return { ok: false, changed: true }; }
+  }
+
+  /** The task whose question this message replies to (owner's own message in the private chat). */
+  private questionTaskOf(msg: any): { task: string; msgId: number } | null {
+    const id = msg?.reply_to_message?.message_id;
+    if (!id || !agentEnabled()) return null;
+    const t = kvGet(`agent:q:${id}`);
+    return t && (t === 'done' || /^[0-9a-f]{16,32}$/.test(t)) ? { task: t, msgId: Number(id) } : null;
   }
 
   /** "🚀 Деплоить" in the chat: first a confirmation, so one stray tap never ships to production. */
@@ -473,6 +511,7 @@ export class Bot {
     const edit = (text: string, markup?: unknown) => this.tg.call('editMessageText', { chat_id: q.message.chat.id, message_id: q.message.message_id, text, parse_mode: 'HTML', ...(markup ? { reply_markup: markup } : {}) }).catch(() => {});
     const [, act, repo, n] = String(q.data).split('|');
     if (act === 'n') { await answer('Отменено'); return edit('Деплой отменён.'); }
+    if (act === 'o' || act === 'oy' || act === 'on') return this.onOpButton(q, act, repo, n, answer, edit);
     const number = Number(n);
     if (!repo || !Number.isInteger(number)) return answer();
     if (act === 'd') {
@@ -487,6 +526,27 @@ export class Bot {
       return edit(r.ok ? `🚀 ${esc(r.message)}` : `⚠️ Не запустил деплой: ${esc(r.message)}`);
     }
     return answer();
+  }
+
+  /** "⚠️ <operation>" → "Точно?" → "✅ Да" runs it via confirm.yml; "Нет" drops it. */
+  private async onOpButton(q: any, act: string, run: string, id: string, answer: (t?: string) => Promise<unknown>, edit: (t: string, m?: unknown) => Promise<unknown>) {
+    if (!/^[1-9]\d{0,15}$/.test(run ?? '') || !/^[0-9a-f]{8}$/.test(id ?? '')) return answer();
+    const title = opTitle(run, id);
+    if (!title) { await answer('Операция не найдена'); return; }
+    if (act === 'o') {
+      await answer();
+      return this.send(q.message.chat.id, `⚠️ Агент просит разрешения:\n<b>${esc(title)}</b>\n\nВыполнить?`, {
+        reply_markup: { inline_keyboard: [[{ text: '✅ Да, выполнить', callback_data: `ag|oy|${run}|${id}` }, { text: '✖ Нет', callback_data: `ag|on|${run}|${id}` }]] },
+      });
+    }
+    if (act === 'on') {
+      declineOp(run, id);
+      await answer('Отклонено');
+      return edit(`✖ Отклонено: ${esc(title)}`);
+    }
+    const r = await confirmOp(run, id);
+    await answer(r.ok ? 'Выполняю' : r.message.slice(0, 190));
+    return edit(r.ok ? `⏳ ${esc(r.message)}` : `⚠️ Не выполнил: ${esc(r.message)}`);
   }
 
   private async claudeCommand(chatId: number, text: string) {
@@ -565,6 +625,8 @@ export class Bot {
       return this.send(chatId, `⚠️ Не смог расшифровать голосовое: ${esc((e as Error).message).slice(0, 200)}`);
     }
     if (!text) return this.send(chatId, '🎙 Ничего не расслышал.');
+    const answerTo = this.questionTaskOf(msg); // a voice reply to the agent's question
+    if (answerTo) return this.toAgent(chatId, text, `🎙 <i>${esc(text)}</i>\n\n`, answerTo);
     const forAgent = agentEnabled() ? agentRequest(text) : null;
     if (forAgent) return this.toAgent(chatId, forAgent, `🎙 <i>${esc(text)}</i>\n\n`);
     if (!assistantEnabled()) return this.send(chatId, `🎙 <i>${esc(text)}</i>\n\nАссистент не подключён — голосом можно только обратиться к агенту: «Клод, …».`);
