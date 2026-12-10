@@ -32,6 +32,7 @@ export function validateSpec(raw: unknown): LensSpec {
   if (!Number.isFinite(period) || period < 7 || period > 730) throw new Error('period_days: от 7 до 730');
   let group = oneOf(r.group, GROUPS, 'group', 'none');
   if (group === 'day' && period > 31) group = 'week'; // a bar per day only for short periods
+  if (group === 'week' && period > 140) group = 'month'; // ≤ 20 rows
   let split: LensSpec['split'];
   if (r.split && typeof r.split === 'object') {
     const s = r.split as Record<string, unknown>;
@@ -48,7 +49,7 @@ export interface LensRow { label: string; value: number | null; n: number }
 export interface LensResult { title: string; from: string; to: string; unit: Unit; rows: LensRow[]; text: string; facts: string; enough: boolean }
 
 const DOW = ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'];
-const MIN_N = 3;
+const MIN_N = 3, MAX_ROWS = 20; // a lens stays readable and fits a Telegram message with the digest
 
 function values(s: Series, from: string, to: string, opt: { category?: string }): Map<string, number> {
   const m = s.rows(from, to, opt);
@@ -94,7 +95,8 @@ const cmp = (a: number, op: string, b: number) => (op === '>' ? a > b : op === '
 
 export function runLens(spec: LensSpec, today = todayLocal()): LensResult {
   const s = BY_ID.get(spec.metric)!;
-  const to = today, from = shift(to, -(spec.period_days - 1));
+  // Only complete days: today's steps/spending aren't final yet (sleep is: last night ended this morning).
+  const to = s.today ? today : shift(today, -1), from = shift(to, -(spec.period_days - 1));
   const m = values(s, from, to, { category: spec.category });
   const cur = spec.metric === 'spend' ? mainCurrency(from, to) : 'RUB';
   let rows: LensRow[] = [];
@@ -109,7 +111,12 @@ export function runLens(spec: LensSpec, today = todayLocal()): LensResult {
     }
     const what = c.unit === 'flag' ? c.label.toLowerCase() : `${c.label.toLowerCase()} ${spec.split.op} ${fmt(spec.split.value, c.unit, 'avg')}`;
     const when = spec.split.lag ? ' накануне' : '';
-    rows = [{ label: `${c.unit === 'flag' ? 'Да' : 'Когда'}: ${what}${when}`, value: agg(spec.agg, yes), n: yes.length }, { label: c.unit === 'flag' ? 'Нет' : 'Иначе', value: agg(spec.agg, no), n: no.length }];
+    // For a 0/1 flag the rows say whether the flag was on, whatever op/value selected it.
+    const flagOn = c.unit === 'flag' ? (cmp(1, spec.split.op, spec.split.value) && !cmp(0, spec.split.op, spec.split.value) ? true : cmp(0, spec.split.op, spec.split.value) && !cmp(1, spec.split.op, spec.split.value) ? false : null) : null;
+    const flagName = `${c.label.toLowerCase()}${when}`;
+    rows = flagOn === true ? [{ label: `Да: ${flagName}`, value: agg(spec.agg, yes), n: yes.length }, { label: 'Нет', value: agg(spec.agg, no), n: no.length }]
+      : flagOn === false ? [{ label: `Нет: ${flagName}`, value: agg(spec.agg, yes), n: yes.length }, { label: 'Да', value: agg(spec.agg, no), n: no.length }]
+      : [{ label: `Когда: ${what}${when}`, value: agg(spec.agg, yes), n: yes.length }, { label: 'Иначе', value: agg(spec.agg, no), n: no.length }];
   } else if (spec.group === 'none') {
     rows = [{ label: `за ${spec.period_days} дн`, value: agg(spec.agg, [...m.values()]), n: m.size }];
   } else {
@@ -121,7 +128,7 @@ export function runLens(spec: LensSpec, today = todayLocal()): LensResult {
       if (!buckets.has(k)) buckets.set(k, []);
       buckets.get(k)!.push(v);
     }
-    rows = [...buckets].map(([label, xs]) => ({ label, value: agg(spec.agg, xs), n: xs.length }));
+    rows = [...buckets].map(([label, xs]) => ({ label, value: agg(spec.agg, xs), n: xs.length })).slice(-MAX_ROWS); // the latest ones
   }
   const enough = rows.some((r) => r.n >= MIN_N) && (!spec.split || rows.every((r) => r.n >= MIN_N));
   const max = Math.max(...rows.map((r) => Math.abs(r.value ?? 0)), 0);

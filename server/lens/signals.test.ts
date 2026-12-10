@@ -1,7 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { db } from '../db.ts';
-import { addSignal, checkSignals, validateRule, listSignals, setSignalEnabled } from './signals.ts';
+import { addSignal, checkSignals as check, markFired, validateRule, listSignals, setSignalEnabled } from './signals.ts';
+
+/** As the tick does: send, then mark. */
+const checkSignals = (now: string) => check(now).map((m) => { markFired(m.id, now); return m.text; });
 import { canNudge, quiet } from '../plan/notify.ts';
 
 const night = (d: string, h: number) => db.prepare('INSERT OR REPLACE INTO sleep_nights (night, source, asleep_min) VALUES (?, ?, ?)').run(d, 'test', h * 60);

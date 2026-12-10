@@ -53,8 +53,11 @@ export function addSignal(title: string, raw: Record<string, unknown>): Signal {
 export function setSignalEnabled(id: number, on: boolean): Signal { getSignal(id); db.prepare('UPDATE lens_signals SET enabled = ?, fired = 0 WHERE id = ?').run(on ? 1 : 0, id); return getSignal(id); }
 export function deleteSignal(id: number): Signal { const s = getSignal(id); db.prepare('DELETE FROM lens_signals WHERE id = ?').run(id); return s; }
 
+export function markFired(id: number, now = nowLocal()) { db.prepare('UPDATE lens_signals SET fired = 1, last_fired = ? WHERE id = ?').run(now, id); }
+
 export function describe(r: Rule): string {
   const s = BY_ID.get(r.series)!;
+  if (s.unit === 'flag') return `${s.label}: ${holds(1, r.op, r.value) ? 'да' : 'нет'}${r.days > 1 ? ` ${r.days} дн подряд` : ''}`;
   return `${s.label}${r.category ? ` (${r.category})` : ''} ${r.op} ${fmt(r.value, s.unit, 'avg')}${r.days > 1 ? ` ${r.days} дн подряд` : ''}`;
 }
 export const signalLine = (g: Signal) => `G#${g.id} «${g.title}» — ${describe(g.rule)}${g.enabled ? '' : ' (на паузе)'}`;
@@ -75,19 +78,18 @@ export function windowValues(r: Rule, today: string): { days: string[]; values: 
   return { days, values };
 }
 
-/** Hourly check; returns the messages to send now (state is updated as if they were sent). */
-export function checkSignals(now = nowLocal()): string[] {
+/** Hourly check: the messages to send now. Call markFired(id) after a message really went out. */
+export function checkSignals(now = nowLocal()): { id: number; text: string }[] {
   if (quiet(now)) return [];
-  const out: string[] = [];
+  const out: { id: number; text: string }[] = [];
   for (const g of listSignals().filter((x) => x.enabled)) {
     const w = windowValues(g.rule, now.slice(0, 10));
     if (!w) continue; // missing data: neither fire nor re-arm
     const ok = w.values.every((v) => holds(v, g.rule.op, g.rule.value));
     if (!ok) { if (g.fired) db.prepare('UPDATE lens_signals SET fired = 0 WHERE id = ?').run(g.id); continue; }
     if (g.fired) continue;
-    db.prepare('UPDATE lens_signals SET fired = 1, last_fired = ? WHERE id = ?').run(now, g.id);
     const s = BY_ID.get(g.rule.series)!;
-    out.push(`🔔 ${g.title}\n${w.days.map((d, i) => `${d.slice(8, 10)}.${d.slice(5, 7)}: ${fmt(w.values[i], s.unit, 'avg')}`).join(' · ')}\nУсловие: ${describe(g.rule)} · G#${g.id}`);
+    out.push({ id: g.id, text: `🔔 ${g.title}\n${w.days.map((d, i) => `${d.slice(8, 10)}.${d.slice(5, 7)}: ${fmt(w.values[i], s.unit, 'avg')}`).join(' · ')}\nУсловие: ${describe(g.rule)} · G#${g.id}` });
   }
   return out;
 }

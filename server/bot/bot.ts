@@ -14,7 +14,7 @@ import * as Q from '../stats/queries.ts';
 import { num, plural } from '../lib/format.ts';
 import { importAny } from '../import/index.ts';
 import { macMusicState } from '../import/mac-music.ts';
-import { checkSignals } from '../lens/signals.ts';
+import { checkSignals, markFired } from '../lens/signals.ts';
 import { ghReadEnabled, isGhQuestion, ghAnswer } from '../plan/github.ts';
 import { capabilitiesText, quickExamples } from '../plan/capabilities.ts';
 import { nextAnomaly } from '../plan/anomaly.ts';
@@ -777,7 +777,7 @@ export class Bot {
     await step('сигналы', async () => {
       if (kvGet('signals:hour') === now.slice(0, 13)) return;
       kvSet('signals:hour', now.slice(0, 13));
-      for (const m of checkSignals(now)) { await this.send(owner, esc(m)); sent++; }
+      for (const m of checkSignals(now)) { await this.send(owner, esc(m.text)); markFired(m.id, now); sent++; }
     });
     // Something unusual in the owner's own data: at most one unsolicited message a day, after noon.
     await step('аномалии', async () => {

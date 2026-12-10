@@ -23,12 +23,13 @@ const str = (v: unknown, max = 300) => (typeof v === 'string' ? v.slice(0, max) 
 /** Validate a snapshot that came over the network (the Mac pusher); throws on a malformed one. */
 export function parseMusicSnap(d: any): MusicSnap {
   if (!d || !Array.isArray(d.id)) throw new Error('expected {id:[], name:[], ...}');
+  const baseline = d.baseline === true;
   const n = d.id.length;
   if (n > 5000) throw new Error('too many tracks in one request (max 5000)');
   for (const k of ['name', 'artist', 'album', 'genre', 'count', 'played', 'dur']) if (!Array.isArray(d[k]) || d[k].length !== n) throw new Error(`${k}: expected an array of ${n}`);
   const now = d.now && typeof d.now === 'object' ? { artist: str(d.now.artist), title: str(d.now.title), album: str(d.now.album) } : null;
   return {
-    now,
+    now, baseline,
     id: d.id.map((x: unknown) => { const v = str(x, 64); if (!v) throw new Error('empty track id'); return v; }),
     name: d.name.map((x: unknown) => str(x)), artist: d.artist.map((x: unknown) => str(x)), album: d.album.map((x: unknown) => str(x)), genre: d.genre.map((x: unknown) => str(x, 100)),
     count: d.count.map((x: unknown) => (Number.isFinite(Number(x)) ? Math.max(0, Math.min(1e6, Math.floor(Number(x)))) : 0)),
@@ -63,7 +64,9 @@ export function applyMusicSnapshot(snap: MusicSnap, nowLocal: string): { added: 
       const played = snap.played[i];
       const p = prev.get(pid);
       if (p && count === p.play_count && played === p.played_at) continue; // unchanged
-      if (!firstRun && count > (p?.play_count ?? 0)) {
+      // During the Mac's first sync (baseline) a track the server hasn't seen is a baseline, not new plays:
+      // its whole play count is history from before tracking began.
+      if (!firstRun && (p || !snap.baseline) && count > (p?.play_count ?? 0)) {
         const d = count - (p?.play_count ?? 0);
         // Use the track's last-played time if it moved since the last snapshot, else "now".
         const at = played && played !== p?.played_at ? played : nowLocal;

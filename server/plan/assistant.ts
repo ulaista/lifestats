@@ -16,6 +16,7 @@ import { validateSpec, AGGS, GROUPS as LENS_GROUPS, OPS, CATALOG_HINT } from '..
 import { SERIES, SPEND_CATEGORIES } from '../lens/catalog.ts';
 import * as G from '../lens/signals.ts';
 import * as Mem from './memory.ts';
+import * as Goals from '../lens/goals.ts';
 import { view } from '../app/server.ts';
 import type { Section } from '../stats/views.ts';
 import type { PeriodKind } from '../lib/period.ts';
@@ -78,8 +79,9 @@ const GROUPS: [RegExp, string[]][] = [
   [/связ|влия|закономер|инсайт|дела и здоров/i, ['get_insights']],
   [/напоминани|reminders/i, ['add_reminder']],
   [/запомни|помни|забудь|M#|что ты (знаешь|помнишь) обо мне|мои факты|предпочитаю|я не (ем|пью|люблю)/i, ['remember', 'forget', 'list_memory']],
-  [/сигнал|G#|предупреди|(сообщи|напиши|скажи|дай знать),? (мне )?(если|когда)|если .*(подряд|меньше|больше|ниже|выше|превыс)/i, ['add_signal', 'list_signals', 'update_signal', 'delete_signal']],
-  [/влия|связ|завис|сравни|в среднем|среднее|по дням недели|по неделям|по месяцам|тренд|динамик|аналит|линз|L#|закреп|открепи|сводк|выходн.*будн|сколько.*(трач|сплю|спал|шаг|хожу|слуша|сижу|тренир)|как (меняется|изменил)|когда я (лучше|больше|меньше)/i, ['make_lens', 'run_lens', 'list_lenses', 'update_lens', 'delete_lens']],
+  [/цел[ьи]|C#|хочу (спать|ходить|тратить|проходить|тренир)|не больше .* (в|за) (месяц|неделю)|не меньше .* (в|за) (день|неделю)/i, ['set_goal', 'list_goals', 'delete_goal']],
+  [/сигнал|G#|предупреди|(сообщи|напиши|скажи|дай знать),? (мне )?(если|когда)|если .*подряд/i, ['add_signal', 'list_signals', 'update_signal', 'delete_signal']],
+  [/влия|завис|сравни|в среднем|среднее|по дням недели|по неделям|по месяцам|тренд|динамик|аналит|линз|L#|закреп|открепи|выходн.*будн|сколько.*(трач|сплю|спал|шаг|хожу|слуша|сижу|тренир)|как (меняется|изменил)|когда я (лучше|больше|меньше)/i, ['make_lens', 'run_lens', 'list_lenses', 'update_lens', 'delete_lens']],
 ];
 const CORE = ['add_item', 'update_item', 'delete_item', 'show_plan', 'find_items', 'get_stats'];
 function toolsFor(texts: string[]): unknown[] {
@@ -134,7 +136,7 @@ const TOOLS = [
     group: { type: 'string', enum: [...LENS_GROUPS], description: 'Разбивка: day (до 31 дня), week, month, dow (дни недели), none' },
     split: { type: 'object', description: 'Сравнить дни, где условие выполнено, с остальными', properties: { series: { type: 'string', enum: SERIES.map((x) => x.id) }, op: { type: 'string', enum: [...OPS] }, value: { type: 'number' }, lag: { type: 'integer', enum: [0, 1], description: '1 — условие накануне (влияние дня на следующий сон/день)' } }, required: ['series', 'op', 'value'] },
   }, ['title', 'metric']),
-  fn('add_signal', `Сигнал: бот сам напишет, когда условие по данным выполняется N дней подряд (проверка раз в час, ночью молчит; дни без данных не считаются). Пример: сон < 6 ч 3 дня → {series:'sleep_hours', op:'<', value:6, days:3}. Ряды: ${CATALOG_HINT}. Единицы value: sleep_hours — часы, bedtime/waketime — часы суток (01:30 после полуночи = 25.5), *_min — минуты, spend — в основной валюте.`, {
+  fn('add_signal', `Сигнал: бот сам напишет, когда условие по данным выполняется N дней подряд (проверка раз в час, ночью молчит; дни без данных не считаются). Пример: сон < 6 ч 3 дня → {series:'sleep_hours', op:'<', value:6, days:3}. Единицы value: sleep_hours — часы, bedtime/waketime — часы суток (01:30 после полуночи = 25.5), *_min — минуты, spend — в основной валюте.`, {
     title: S('Коротко, как сказал пользователь'), series: { type: 'string', enum: SERIES.map((x) => x.id) }, op: { type: 'string', enum: [...OPS] }, value: { type: 'number' },
     days: { type: 'integer', description: 'Сколько дней подряд, 1–14' }, category: { type: 'string', enum: SPEND_CATEGORIES, description: 'Только для spend' },
   }, ['series', 'op', 'value']),
@@ -144,6 +146,12 @@ const TOOLS = [
   fn('remember', 'Запомнить факт или предпочтение владельца надолго («запомни, что я не пью кофе после 16», «я работаю по вторникам из дома»). Не для задач и заметок с датой — для них add_item.', { text: S('Факт одной фразой от третьего лица или как сказал') }, ['text']),
   fn('forget', 'Забыть факт M#id. Если id не назван — сначала list_memory.', { id: { type: 'integer' } }, ['id']),
   fn('list_memory', 'Что ассистент помнит о владельце.', {}),
+  fn('set_goal', `Цель на неделю или месяц: прогресс будет в утренней сводке и недельном обзоре. Пример: спать 7 ч → {series:'sleep_hours', op:'>=', target:7}; на кафе до 10000 в месяц → {series:'spend', category:'Кафе и рестораны', agg:'sum', op:'<=', target:10000, period:'month'}.`, {
+    title: S('Коротко, как сказал пользователь'), series: { type: 'string', enum: SERIES.map((x) => x.id) }, op: { type: 'string', enum: ['>=', '<='] }, target: { type: 'number' },
+    agg: { type: 'string', enum: ['avg', 'sum'], description: 'avg — в среднем за день, sum — сумма за период' }, period: { type: 'string', enum: ['week', 'month'] }, category: { type: 'string', enum: SPEND_CATEGORIES },
+  }, ['series', 'op', 'target']),
+  fn('list_goals', 'Цели и прогресс по ним.', {}),
+  fn('delete_goal', 'Удалить цель C#id.', { id: { type: 'integer' } }, ['id']),
   fn('run_lens', 'Показать сохранённую линзу по L#id со свежими данными.', { id: { type: 'integer' } }, ['id']),
   fn('list_lenses', 'Список сохранённых линз.', {}),
   fn('update_lens', 'Изменить линзу L#id: title, pins (куда закрепить: morning — утренняя сводка, evening — вечерняя, weekly — недельный обзор; [] — открепить), или те же поля, что у make_lens, чтобы поменять расчёт.', { id: { type: 'integer' }, title: S(), pins: { type: 'array', items: { type: 'string', enum: [...L.PINS] } }, metric: { type: 'string', enum: SERIES.map((x) => x.id) }, agg: { type: 'string', enum: [...AGGS] }, period_days: { type: 'integer' }, group: { type: 'string', enum: [...LENS_GROUPS] } }, ['id']),
@@ -225,6 +233,9 @@ async function runTool(name: string, input: Record<string, unknown>, touched: Se
     case 'remember': return 'Запомнил: ' + Mem.memoryLine(Mem.remember(String(input.text ?? '')));
     case 'forget': return 'Забыл: ' + Mem.memoryLine(Mem.forget(Number(String(input.id).replace(/\D/g, ''))));
     case 'list_memory': { const ms = Mem.listMemory(); return ms.length ? '🧠 Помню о тебе:\n' + ms.map((m) => '• ' + Mem.memoryLine(m)).join('\n') : 'Пока ничего. Скажи, например: «запомни, что я не пью кофе после 16».'; }
+    case 'set_goal': { const g = Goals.addGoal(String(input.title ?? ''), input); return `Цель: ${Goals.goalLine(g)}\n${Goals.goalProgress(g, P.todayLocal()).line}`; }
+    case 'list_goals': { const gs = Goals.listGoals(); return gs.length ? '🎯 Цели:\n' + gs.map((g) => `${Goals.goalProgress(g, P.todayLocal()).line} (C#${g.id})`).join('\n') : 'Целей пока нет. Например: «хочу спать в среднем 7 часов».'; }
+    case 'delete_goal': return 'Удалено: ' + Goals.goalLine(Goals.deleteGoal(Number(String(input.id).replace(/\D/g, ''))));
     case 'add_reminder': { const it = P.addReminder(String(input.title ?? ''), (input.due as string) || null); touched.add(it.id); return 'Поставлено в очередь «Напоминаний»: ' + P.lineForModel(it); }
     case 'get_insights': return insightsText(Math.min(26, Math.max(2, Number(input.weeks) || 6)));
     case 'add_expense': { const e = M.addExpense(input as any); spent.add(e.id); const w = B.budgetAlert(e.category, e.date); if (w) notes.push(w); return 'Записано: ' + M.lineForModel(e); }
@@ -371,7 +382,7 @@ export async function ask(userText: string, remember = true, only?: string[]): P
   const touched = new Set<number>(), spent = new Set<number>();
   notes = [];
   const actions: string[] = [];
-  let text = '', model = 0, planOut = '', statsOut = '';
+  let text = '', model = 0, planOut = '', statsOut = '', lensUsed = false;
   for (let step = 0; step < 6; step++) {
     const r = await completeAny(messages, model, { tools });
     model = r.model; // stay on the model that answered
@@ -384,10 +395,11 @@ export async function ask(userText: string, remember = true, only?: string[]): P
       try {
         const input = JSON.parse(c.function.arguments || '{}');
         out = await runTool(c.function.name, input, touched, spent);
+        if (c.function.name === 'make_lens' || c.function.name === 'run_lens') lensUsed = true;
         if (c.function.name === 'show_plan') planOut = (planOut ? planOut + '\n\n' : '') + out;
         else if (c.function.name === 'schedule_tasks') { const d = String(input.date ?? '').slice(0, 10); planOut = `${out}\n\n${P.planText(d, d)}`; }
-        else if (['get_stats', 'get_insights', 'make_lens', 'run_lens', 'list_lenses', 'list_signals', 'list_memory'].includes(c.function.name) && !out.startsWith('Ошибка')) statsOut = (statsOut ? statsOut + '\n\n' : '') + out;
-        if (!['show_plan', 'schedule_tasks', 'find_items', 'get_stats', 'get_insights', 'find_expenses', 'web_search', 'run_lens', 'list_lenses', 'list_signals', 'list_memory'].includes(c.function.name)) actions.push(c.function.name === 'make_lens' ? `создана линза ${out.match(/L#\d+/)?.[0] ?? ''}` : out.split('\n')[0]);
+        else if (['get_stats', 'get_insights', 'make_lens', 'run_lens', 'list_lenses', 'list_signals', 'list_memory', 'list_goals'].includes(c.function.name) && !out.startsWith('Ошибка')) statsOut = (statsOut ? statsOut + '\n\n' : '') + out;
+        if (!['show_plan', 'schedule_tasks', 'find_items', 'get_stats', 'get_insights', 'find_expenses', 'web_search', 'run_lens', 'list_lenses', 'list_signals', 'list_memory', 'list_goals'].includes(c.function.name)) actions.push(c.function.name === 'make_lens' ? `создана линза ${out.match(/L#\d+/)?.[0] ?? ''}` : out.split('\n')[0]);
       } catch (e) { out = `Ошибка: ${(e as Error).message}`; }
       messages.push({ role: 'tool', tool_call_id: c.id, content: out });
     }
@@ -397,7 +409,7 @@ export async function ask(userText: string, remember = true, only?: string[]): P
   if (statsOut) {
     // Numbers come from the code; the model's words are kept only as a short comment without its own figures.
     // Lenses state their own comparison (code-computed); a model comment there tends to misjudge the numbers.
-    const lensShown = /^📊 /m.test(statsOut);
+    const lensShown = lensUsed;
     const comment = !lensShown && text && text !== planOut && text.length <= 400 && (!/\d{2,}/.test(text) || numbersOk(text, statsOut)) ? text : '';
     text = [statsOut, comment].filter(Boolean).join('\n\n');
   }

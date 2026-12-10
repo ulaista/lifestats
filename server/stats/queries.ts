@@ -88,7 +88,7 @@ export function rings(from: string, to: string) {
 }
 
 // Per day, one music source wins: Apple export > Music app on this Mac > Last.fm (they'd double-count otherwise).
-const PLAYS = `(SELECT * FROM music_plays p WHERE source = (
+export const PLAYS = `(SELECT * FROM music_plays p WHERE source = (
    SELECT source FROM music_plays q WHERE q.date = p.date
    ORDER BY CASE source WHEN 'apple' THEN 0 WHEN 'mac' THEN 1 WHEN 'lastfm' THEN 2 ELSE 3 END LIMIT 1))`;
 

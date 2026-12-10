@@ -10,6 +10,7 @@ import * as M from './money.ts';
 import { completeJSON, assistantEnabled } from './assistant.ts';
 import { numbersOk } from '../lib/numbers.ts';
 import { pinnedLenses, run as runSavedLens } from '../lens/store.ts';
+import { goalsProgress } from '../lens/goals.ts';
 
 export type DigestKind = 'morning' | 'evening';
 export interface Fact { icon: string; label: string; value: string; note?: string; tone?: 'good' | 'bad' | null }
@@ -157,11 +158,14 @@ export async function makeDigest(kind: DigestKind): Promise<Digest> {
   // The owner's own analytics pinned to this digest: computed by code, also given to the AI as facts.
   const lensOut = pinnedLenses(kind).flatMap((l) => { try { const r = runSavedLens(l); return [{ text: r.text, facts: `${l.title}:\n${r.facts}` }]; } catch { return []; } });
   if (lensOut.length) d.lenses = lensOut.map((x) => x.text);
+  const goals = kind === 'morning' ? goalsProgress(today) : [];
+  if (goals.length) d.lenses = [`🎯 Цели\n${goals.join('\n')}`, ...(d.lenses ?? [])];
   if (assistantEnabled()) {
     const input = [
       kind === 'morning' ? `Утро, ${P.dayLabel(today, '')} ${today}. Помоги спланировать день.` : `Вечер, ${P.dayLabel(today, '')} ${today}. Подведи итог дня и подготовь к завтра.`,
       'Факты:', ...facts.map(factLine),
       ...(lensOut.length ? ['Своя аналитика владельца (линзы):', ...lensOut.map((x) => x.facts)] : []),
+      ...(goals.length ? ['Цели владельца (прогресс):', ...goals] : []),
       weekStats(today),
       'Последние 7 дней:', weekTable(today),
     ].join('\n');
@@ -199,7 +203,8 @@ export function digestHtml(d: Digest): string {
     `${d.kind === 'morning' ? '🌅 <b>Утренний разбор</b>' : '🌙 <b>Вечерний разбор</b>'}`,
     d.headline ? `<b>${esc(d.headline)}</b>` : '',
     ...d.recs.map((r) => `• ${esc(r)}`),
-    ...(d.lenses ?? []).map((t) => `\n${esc(t)}`),
+    // Lenses and goals within a budget: the whole message must stay under Telegram's 4096 characters.
+    ...(d.lenses ?? []).reduce((acc: string[], t) => (acc.join('').length + t.length < 2500 ? [...acc, `\n${esc(t)}`] : acc), []),
     '<i>Подробно — в приложении, на «Обзоре».</i>',
   ].filter(Boolean).join('\n');
 }

@@ -44,6 +44,8 @@ function ensureMusicRunning(): Promise<void> {
 /** One library snapshot: parallel arrays (as JXA returns them); `played` is local wall-clock time. */
 export interface MusicSnap {
   now?: { artist: string; title: string; album: string } | null;
+  /** The sender has no record of what it sent before: unknown tracks are a baseline (see applyMusicSnapshot). */
+  baseline?: boolean;
   id: string[]; name: string[]; artist: string[]; album: string[]; genre: string[]; count: number[]; played: (string | null)[]; dur: number[];
 }
 

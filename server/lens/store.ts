@@ -37,7 +37,7 @@ export function addLens(spec: LensSpec): Lens {
 }
 export function updateLens(id: number, f: { title?: string; spec?: LensSpec; pins?: Pin[] }): Lens {
   const cur = getLens(id);
-  const spec = f.spec ? validateSpec({ ...f.spec, title: f.title ?? f.spec.title }) : f.title ? { ...cur.spec, title: f.title.slice(0, 80) } : cur.spec;
+  const spec = validateSpec({ ...(f.spec ?? cur.spec), title: f.title ?? (f.spec ?? cur.spec).title }); // same cleaning for every title
   const pins = f.pins ? [...new Set(f.pins.filter((p) => (PINS as readonly string[]).includes(p)))] : cur.pins;
   db.prepare('UPDATE lenses SET title = ?, spec = ?, pins = ?, updated_at = ? WHERE id = ?').run(spec.title, JSON.stringify(spec), pins.join(','), nowLocal(), id);
   return getLens(id);

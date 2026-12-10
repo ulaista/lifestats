@@ -5,6 +5,7 @@ import { BY_ID, shift } from '../lens/catalog.ts';
 import { fmt, type LensSpec } from '../lens/engine.ts';
 import { pinnedLenses, run as runSavedLens } from '../lens/store.ts';
 import { findAnomalies } from './anomaly.ts';
+import { goalsProgress } from '../lens/goals.ts';
 import { completeJSON, assistantEnabled } from './assistant.ts';
 import { numbersOk } from '../lib/numbers.ts';
 
@@ -40,9 +41,10 @@ export async function weeklyReview(today: string): Promise<string> {
   const facts = weekFacts(today);
   const lenses = pinnedLenses('weekly').flatMap((l) => { try { return [runSavedLens(l)]; } catch { return []; } });
   const anomalies = findAnomalies(today).map((a) => a.text);
+  const goals = goalsProgress(today);
   let points: string[] = [];
   if (assistantEnabled() && facts.length) {
-    const input = ['Факты недели:', ...facts, ...lenses.map((r) => `${r.title}:\n${r.facts}`), ...(anomalies.length ? ['Замечено:', ...anomalies] : [])].join('\n');
+    const input = ['Факты недели:', ...facts, ...lenses.map((r) => `${r.title}:\n${r.facts}`), ...(goals.length ? ['Цели:', ...goals] : []), ...(anomalies.length ? ['Замечено:', ...anomalies] : [])].join('\n');
     try {
       const j = await completeJSON(SYSTEM, input);
       points = (Array.isArray(j.points) ? j.points : []).map((x) => String(x ?? '').trim()).filter((x) => x && x.length <= 200 && numbersOk(x, input)).slice(0, 3);
@@ -51,6 +53,7 @@ export async function weeklyReview(today: string): Promise<string> {
   return [
     `🗓 <b>Неделя ${shift(today, -6).slice(8, 10)}.${shift(today, -6).slice(5, 7)}–${today.slice(8, 10)}.${today.slice(5, 7)}</b>`,
     ...facts.map((f) => `• ${esc(f)}`),
+    ...(goals.length ? ['', '<b>🎯 Цели</b>', ...goals.map((g) => esc(g))] : []),
     ...lenses.map((r) => `\n${esc(r.text)}`),
     ...(points.length ? ['', '<b>Выводы</b>', ...points.map((p) => `• ${esc(p)}`)] : []),
   ].join('\n');

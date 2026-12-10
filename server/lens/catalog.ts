@@ -3,7 +3,7 @@
 // writes SQL. Sleep is keyed by the morning it ended (a night after day D is D+1): use lag=1 to compare
 // a day with the sleep that followed it.
 import { db } from '../db.ts';
-import { T } from '../stats/queries.ts';
+import { T, PLAYS } from '../stats/queries.ts';
 import { CATEGORIES, mainCurrency } from '../plan/money.ts';
 
 export type Unit = 'h' | 'min' | 'clock' | 'count' | 'steps' | 'kcal' | 'km' | 'bpm' | 'ms' | 'money' | 'flag';
@@ -48,7 +48,7 @@ export const SERIES: Series[] = [
   { id: 'tasks_done', label: 'Сделано задач', unit: 'count', zero: true, rows: (f, t) => q("SELECT substr(done_at,1,10) d, COUNT(*) v FROM plan_items WHERE kind = 'task' AND status = 'done' AND done_at >= ? AND done_at < ? GROUP BY d", f, t + 'T99') },
   { id: 'events', label: 'Встречи', unit: 'count', zero: true, rows: (f, t) => q("SELECT substr(at,1,10) d, COUNT(*) v FROM plan_items WHERE kind = 'event' AND status <> 'cancelled' AND length(at) > 10 AND at >= ? AND at < ? GROUP BY d", f, t + 'T99') },
   { id: 'evening_event', label: 'Вечерняя встреча (после 19:00)', unit: 'flag', zero: true, rows: (f, t) => q("SELECT substr(at,1,10) d, 1 v FROM plan_items WHERE kind = 'event' AND status <> 'cancelled' AND substr(at,12,5) >= '19:00' AND at >= ? AND at < ? GROUP BY d", f, t + 'T99') },
-  { id: 'music_min', label: 'Музыка', unit: 'min', rows: (f, t) => q('SELECT date d, COALESCE(SUM(duration_ms),0)/60000.0 v FROM music_plays WHERE date >= ? AND date <= ? GROUP BY date', f, t) },
+  { id: 'music_min', label: 'Музыка', unit: 'min', rows: (f, t) => q(`SELECT date d, COALESCE(SUM(duration_ms),0)/60000.0 v FROM ${PLAYS} p WHERE date >= ? AND date <= ? GROUP BY date`, f, t) }, // one source per day, as the dashboard
   { id: 'screen_min', label: 'Экранное время', unit: 'min', rows: (f, t) => q('SELECT date d, SUM(minutes) v FROM screentime WHERE date >= ? AND date <= ? GROUP BY date', f, t) },
   {
     id: 'weekend', label: 'Выходной (сб/вс)', unit: 'flag', zero: true,

@@ -17,7 +17,7 @@ const token = process.env.INGEST_TOKEN || '';
 if (!/^https:\/\//.test(base) || !token) { console.error('Нужны LIFESTATS_URL (https://…) и INGEST_TOKEN в .env'); process.exit(1); }
 
 const cacheFile = path.join(root, 'data', 'mac-music-cache.json');
-type Cache = { tracks: Record<string, [number, string | null]>; now: string };
+type Cache = { tracks: Record<string, [number, string | null]>; now: string; sentAt?: number };
 let cache: Cache = { tracks: {}, now: '' };
 try { cache = JSON.parse(fs.readFileSync(cacheFile, 'utf8')); } catch { /* first run: send everything */ }
 
@@ -30,16 +30,18 @@ for (let i = 0; i < snap.id.length; i++) {
   if (!c || c[0] !== (snap.count[i] || 0) || c[1] !== snap.played[i]) idx.push(i);
 }
 const now = JSON.stringify(snap.now ?? null);
-if (!idx.length && now === cache.now) { console.log('без изменений'); process.exit(0); }
+// Nothing new: still a heartbeat every 3 h, so the watchdog knows the Mac is alive.
+if (!idx.length && now === cache.now && Date.now() - (cache.sentAt ?? 0) < 3 * 3600_000) { console.log('без изменений'); process.exit(0); }
+const baseline = Object.keys(cache.tracks).length === 0;
 
 const pick = (ix: number[]): MusicSnap => ({
-  now: snap.now ?? null,
+  now: snap.now ?? null, baseline,
   id: ix.map((i) => snap.id[i]), name: ix.map((i) => snap.name[i]), artist: ix.map((i) => snap.artist[i]), album: ix.map((i) => snap.album[i]),
   genre: ix.map((i) => snap.genre[i]), count: ix.map((i) => snap.count[i]), played: ix.map((i) => snap.played[i]), dur: ix.map((i) => snap.dur[i]),
 });
 
 let added = 0;
-const CHUNK = 2000;
+const CHUNK = 250; // one request stays well within the function's time limit (each row is a round trip)
 for (let off = 0; off === 0 || off < idx.length; off += CHUNK) {
   const part = idx.slice(off, off + CHUNK);
   const res = await fetch(`${base}/music`, {
@@ -50,6 +52,7 @@ for (let off = 0; off === 0 || off < idx.length; off += CHUNK) {
   added += Number(((await res.json()) as { added?: number }).added || 0);
   for (const i of part) cache.tracks[snap.id[i]] = [snap.count[i] || 0, snap.played[i]];
   cache.now = now;
+  cache.sentAt = Date.now();
   fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
   fs.writeFileSync(cacheFile, JSON.stringify(cache));
 }

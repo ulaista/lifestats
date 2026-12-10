@@ -42,7 +42,11 @@ test('runLens: spending by weekday is zero-filled after tracking began; days cou
   M.addExpense({ amount: 300, category: 'Кафе и рестораны', date: '2026-12-06' }); // Sunday
   M.addExpense({ amount: 1000, category: 'Продукты', date: '2026-12-08' });
   const cafe = runLens(validateSpec({ metric: 'spend', category: 'Кафе и рестораны', period_days: 7, split: { series: 'weekend', op: '=', value: 1 } }), TODAY);
-  assert.deepEqual(cafe.rows.map((x) => [x.value, x.n]), [[400, 2], [0, 4]]); // Dec 5–10 (Dec 4 is before tracking began)
+  // Complete days only (today is still going): Dec 5–9; Dec 3–4 are before tracking began.
+  assert.deepEqual(cafe.rows.map((x) => [x.value, x.n]), [[400, 2], [0, 3]]);
+  // Selecting weekdays with op/value: the rows still say whether it was a weekend.
+  const wd = runLens(validateSpec({ metric: 'spend', category: 'Кафе и рестораны', period_days: 7, split: { series: 'weekend', op: '=', value: 0 } }), TODAY);
+  assert.deepEqual(wd.rows.map((x) => [x.label, x.value]), [['Нет: выходной (сб/вс)', 0], ['Да', 400]]);
   const days = runLens(validateSpec({ metric: 'spend', agg: 'days', period_days: 7 }), TODAY);
   assert.equal(days.rows[0].value, 3);
 });

@@ -27,3 +27,11 @@ test('applyMusicSnapshot: first snapshot is a baseline, increases become plays, 
   assert.equal(applyMusicSnapshot(r3, '2026-12-10T12:10:00').added, 1);
   assert.deepEqual(plays().map((p) => [p.title, p.played_at, p.play_count]), [['Song A', '2026-12-10T11:30:00', 2], ['Song B', '2026-12-10T12:10:00', 1]]);
 });
+
+test('applyMusicSnapshot: the Mac’s first sync in chunks — unknown tracks are a baseline, known ones still count', () => {
+  const big = (ids: string[], counts: number[], baseline: boolean) => parseMusicSnap({ baseline, id: ids, name: ids, artist: ids.map(() => 'Z'), album: ids.map(() => ''), genre: ids.map(() => ''), count: counts, played: ids.map(() => '2026-12-09T20:00:00'), dur: ids.map(() => 100) });
+  // A (known, 5 → 6 plays) and a new track C with a long history, in the second chunk of a baseline sync.
+  assert.equal(applyMusicSnapshot(big(['A'], [6], true), '2026-12-10T13:00:00').added, 1);
+  assert.equal(applyMusicSnapshot(big(['C'], [80], true), '2026-12-10T13:00:00').added, 0, 'no history dumped as new plays');
+  assert.equal(applyMusicSnapshot(big(['C'], [81], false), '2026-12-10T13:05:00').added, 1);
+});
