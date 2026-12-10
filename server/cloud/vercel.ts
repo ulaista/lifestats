@@ -21,6 +21,7 @@ import PAGE from '../app/index.html';
 import { syncDb, kvGet, kvSet, writes } from '../db.ts';
 import { view, viewParams, authorize, json, SECURITY, routineAction, itemAction } from '../app/server.ts';
 import { transcribe } from '../plan/voice.ts';
+import { replyAllowed } from '../plan/agent.ts';
 import { Bot } from '../bot/bot.ts';
 import { ingestHealthExport, isHealthExport } from '../import/healthexport.ts';
 import { ingestHealthAutoExport } from '../import/hae.ts';
@@ -189,8 +190,22 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       let text = raw;
       try { const j = JSON.parse(raw); text = String(j.text ?? j.q ?? ''); } catch { /* plain text body */ }
       if (!text.trim()) return json(res, 400, { error: 'empty' });
-      const speech = await bot.siri(text.trim().slice(0, 2000));
+      // Only the Siri key may start the external agent; the old shared data key just talks to the assistant.
+      const speech = await bot.siri(text.trim().slice(0, 2000), okNew);
       return json(res, 200, { ok: true, speech });
+    }
+
+    // The external agent's answer (plan/agent.ts). Its key can only post a message to the owner, so the
+    // bot token — which also signs the webhook and the Mini App — never has to leave this server.
+    if (path === '/agent/reply' && req.method === 'POST') {
+      const want = process.env.AGENT_REPLY_TOKEN ?? '';
+      // A short key is refused outright: this one is meant to be long and random (openssl rand -hex 32).
+      if (want.length < 24 || !safeEqual(bearer(req), want)) return json(res, 403, { error: 'forbidden' });
+      let text = '';
+      try { text = String(JSON.parse(await body(req, 20_000)).text ?? '').trim(); } catch { return json(res, 400, { error: 'bad request' }); }
+      if (!text) return json(res, 400, { error: 'empty' });
+      if (!replyAllowed()) return json(res, 429, { error: 'too many messages' });
+      return json(res, 200, { ok: await bot.agentReply(text) });
     }
 
     if (path === '/tick') {
@@ -233,7 +248,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       const w0 = writes();
       const r = await bot.fromApp(text.trim().slice(0, 2000), Boolean(heard));
       if (writes() !== w0) bump();
-      return json(res, 200, { ok: Boolean(r), heard, text: r?.text ?? 'Ассистент сейчас недоступен, попробуй через минуту.', notes: r?.notes ?? [] });
+      return json(res, 200, { ok: r ? ('ok' in r ? r.ok : true) : false, heard, text: r?.text ?? 'Ассистент сейчас недоступен, попробуй через минуту.', notes: r?.notes ?? [] });
     }
 
     if (path === '/api/digest' && req.method === 'POST') {

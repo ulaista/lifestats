@@ -24,6 +24,7 @@
     "sample": "node --no-warnings scripts/gen-sample.ts",
     "preview": "node --no-warnings scripts/widget-preview.ts",
     "typecheck": "tsc --noEmit -p .",
+    "test": "node --no-warnings --import ./server/test-setup.ts --test \"server/**/*.test.ts\"",
     "backup:restore": "node --no-warnings scripts/restore-backup.ts",
     "pair": "node --no-warnings scripts/pair.ts",
     "serve": "npm run build:cloud && node --no-warnings selfhost/server.mjs",

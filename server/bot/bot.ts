@@ -29,6 +29,7 @@ import * as R from '../plan/routines.ts';
 import * as M from '../plan/money.ts';
 import { transcribe, voiceEnabled } from '../plan/voice.ts';
 import { feedKey } from '../plan/ics.ts';
+import { agentEnabled, agentRequest, dispatchAgent, isForwarded } from '../plan/agent.ts';
 
 const COMMANDS: [string, string][] = [
   ['plan', 'План на сегодня'], ['tasks', 'Все задачи'], ['money', 'Расходы за месяц'], ['calendar', 'Связь с Календарём iPhone'], ['routines', 'Регулярные действия'], ['app', 'Открыть дашборд'], ['menu', 'Дашборд в чате'], ['today', 'Сегодня текстом'], ['week', 'Неделя'], ['month', 'Месяц'], ['year', 'Год'], ['all', 'За всё время'],
@@ -132,10 +133,17 @@ export class Bot {
     if (chatType && chatType !== 'private') return;
     if (u.callback_query) return this.onCallback(u.callback_query);
     const msg = u.message;
-    if ((msg.forward_origin || msg.forward_from || msg.forward_from_chat || msg.forward_sender_name) && assistantEnabled()) return this.onForward(chatId, msg);
+    // Files are imported whether forwarded or not (an import never reaches the assistant or the agent).
     if (msg.document) return this.onFile(chatId, msg.document);
+    // A forwarded message is someone else's words: it only ever becomes records via the assistant, and never
+    // reaches commands or the external agent — even when the assistant is off.
+    if (isForwarded(msg)) return assistantEnabled() ? this.onForward(chatId, msg) : this.send(chatId, '📨 Пересланные сообщения разбирает ассистент — он не подключён.');
     if (msg.voice || msg.audio || msg.video_note) return this.onVoice(chatId, msg);
     const cmd = /^\/(\w+)/.exec(msg.text ?? '')?.[1]?.toLowerCase();
+    // "Клод, …" goes to the external agent (if one is connected) — decided by code, not by the model.
+    const forAgent = !cmd && msg.text && agentEnabled() ? agentRequest(msg.text) : null;
+    if (forAgent) return this.toAgent(chatId, forAgent);
+    if (cmd === 'claude') return this.claudeCommand(chatId, String(msg.text ?? '').replace(/^\/claude(@\S+)?\s*/i, ''));
     if (!cmd && msg.text && assistantEnabled()) return this.onText(chatId, msg.text);
     if (cmd === 'app' || cmd === 'start') return this.appUrl ? this.sendAppButton(chatId) : this.sendWidget(chatId);
     if (cmd === 'plan') return this.send(chatId, P.dayPlanHtml() ?? '🗓 На сегодня ничего не запланировано. Напиши или надиктуй, что добавить.');
@@ -422,17 +430,60 @@ export class Bot {
     return this.onText(chatId, prompt, `📨 <i>от ${esc(who)}</i>\n\n`, prompt, FORWARD_TOOLS);
   }
 
+  /**
+   * Hands an owner's request to the external agent (see plan/agent.ts) and says so in the chat.
+   * Callers pass only the owner's own words — never forwarded content.
+   */
+  private async toAgent(chatId: number, request: string, prefix = ''): Promise<{ ok: boolean; text: string }> {
+    const r = await dispatchAgent(request);
+    const text = r.ok ? '🤖 Передал Claude-агенту. Ответ придёт сюда через пару минут.' : `⚠️ Не смог передать Claude-агенту: ${r.error}`;
+    if (!r.ok) console.warn('[agent]', r.error);
+    // The agent is already running: a failed chat message must not look like a failed dispatch (and be retried).
+    await this.send(chatId, `${prefix}${esc(text)}`).catch((e) => console.warn('[agent] chat', (e as Error).message));
+    return { ok: r.ok, text };
+  }
+
+  /** An answer from the external agent (POST /agent/reply) — plain text to the owner. */
+  async agentReply(text: string) {
+    const owner = this.owner;
+    if (!owner) return false;
+    // Cut the raw text before escaping (a cut "&amp;" would break HTML parsing). Telegram counts the
+    // message after parsing, so 3900 raw characters always fit its 4096 limit.
+    const cut = text.length > 3900 ? text.slice(0, 3900) + '\n…(обрезано)' : text;
+    try { await this.send(owner, esc(cut)); return true; }
+    catch (e) { console.warn('[agent] reply', (e as Error).message); return false; }
+  }
+
+  private async claudeCommand(chatId: number, text: string) {
+    if (!agentEnabled()) return this.send(chatId, '🤖 Claude-агент не подключён: задай AGENT_GH_REPO и AGENT_GH_TOKEN (см. docs/assistant.md).');
+    if (!text.trim()) return this.send(chatId, '🤖 Напиши задачу после команды: <code>/claude добавь тест для расходов</code>. Или начни сообщение (или голосовое) со слов «Клод, …».');
+    return this.toAgent(chatId, text.trim());
+  }
+
   /** The Mini App's assistant box: same as a chat message, marked as coming from the app. */
   async fromApp(text: string, voice: boolean) {
     const owner = this.owner;
-    if (!owner || !assistantEnabled()) return null;
-    return this.onText(owner, text, `📱 <i>${voice ? 'Голос из приложения' : 'Из приложения'}: ${esc(text)}</i>\n\n`);
+    if (!owner) return null;
+    const prefix = `📱 <i>${voice ? 'Голос из приложения' : 'Из приложения'}: ${esc(text)}</i>\n\n`;
+    const forAgent = agentEnabled() ? agentRequest(text) : null;
+    if (forAgent) return { ...(await this.toAgent(owner, forAgent, prefix)), notes: [] as string[] };
+    if (!assistantEnabled()) return null;
+    return this.onText(owner, text, prefix);
   }
 
-  /** Siri: the iPhone Shortcut sends dictated text; the answer is spoken, and the chat gets the same reply. */
-  async siri(text: string): Promise<string> {
+  /**
+   * Siri: the iPhone Shortcut sends dictated text; the answer is spoken, and the chat gets the same reply.
+   * allowAgent is false for the old shared data key: only the Siri key (ASK_TOKEN) may start the agent.
+   */
+  async siri(text: string, allowAgent = false): Promise<string> {
     const owner = this.owner;
-    if (!owner || !assistantEnabled()) return 'Ассистент не подключён.';
+    if (!owner) return 'Ассистент не подключён.';
+    const forAgent = allowAgent && agentEnabled() ? agentRequest(text) : null;
+    if (forAgent) {
+      const r = await this.toAgent(owner, forAgent, `🗣 <i>Siri: ${esc(text)}</i>\n\n`);
+      return r.ok ? 'Передал Клоду. Ответ придёт в Телеграм.' : 'Не получилось передать Клоду, подробности в Телеграме.';
+    }
+    if (!assistantEnabled()) return 'Ассистент не подключён.';
     const r = await this.onText(owner, text, `🗣 <i>Siri: ${esc(text)}</i>\n\n`);
     if (!r) return 'Ассистент сейчас недоступен, попробуй через минуту.';
     const WD: Record<string, string> = { пн: 'понедельник', вт: 'вторник', ср: 'среда', чт: 'четверг', пт: 'пятница', сб: 'суббота', вс: 'воскресенье' };
@@ -464,7 +515,8 @@ export class Bot {
   }
 
   private async onVoice(chatId: number, msg: any) {
-    if (!assistantEnabled() || !voiceEnabled()) return this.send(chatId, '🎙 Ассистент не подключён: нет ключа Groq.');
+    // Forwarded voice never gets here (handle() stops forwards first), so a transcript is the owner's own words.
+    if (!voiceEnabled() || (!assistantEnabled() && !agentEnabled())) return this.send(chatId, '🎙 Ассистент не подключён: нет ключа Groq.');
     const f = msg.voice ?? msg.audio ?? msg.video_note;
     if (f.file_size > 20 * 1024 * 1024) return this.send(chatId, 'Слишком длинная запись: до 20 МБ.');
     let text: string;
@@ -478,6 +530,9 @@ export class Bot {
       return this.send(chatId, `⚠️ Не смог расшифровать голосовое: ${esc((e as Error).message).slice(0, 200)}`);
     }
     if (!text) return this.send(chatId, '🎙 Ничего не расслышал.');
+    const forAgent = agentEnabled() ? agentRequest(text) : null;
+    if (forAgent) return this.toAgent(chatId, forAgent, `🎙 <i>${esc(text)}</i>\n\n`);
+    if (!assistantEnabled()) return this.send(chatId, `🎙 <i>${esc(text)}</i>\n\nАссистент не подключён — голосом можно только обратиться к агенту: «Клод, …».`);
     return this.onText(chatId, text, `🎙 <i>${esc(text)}</i>\n\n`);
   }
 
@@ -774,6 +829,7 @@ export class Bot {
       '• /today /week /month /year /all, /sleep /activity /heart /workouts /music — то же текстом.',
       '• /status — синхронизация, /reports — автосводки (утро, неделя, месяц, год).',
       '• Пришли сюда export.zip (до 20 МБ) или CSV — импортирую.',
+      ...(agentEnabled() ? ['', '🤖 <b>Claude-агент.</b> Начни сообщение, голосовое или команду Siri со слов «Клод, …» (или /claude …) — задача уйдёт агенту, ответ придёт сюда.'] : []),
     ].join('\n');
   }
 }
