@@ -151,7 +151,7 @@ export class Bot {
     const answerTo = !cmd && msg.text ? this.questionTaskOf(msg) : null;
     if (answerTo) return this.toAgent(chatId, msg.text, '', answerTo);
     // "Клод, …" goes to the external agent (if one is connected) — decided by code, not by the model.
-    const forAgent = !cmd && msg.text && agentEnabled() ? agentRequest(msg.text) : null;
+    const forAgent = !cmd && msg.text ? this.agentText(msg.text) : null;
     if (forAgent) return this.toAgent(chatId, forAgent);
     if (cmd === 'claude') return this.claudeCommand(chatId, String(msg.text ?? '').replace(/^\/claude(@\S+)?\s*/i, ''));
     if (cmd === 'help' || (!cmd && /^\s*(что ты умеешь|что умеешь|что ты можешь|что можешь|помощь|help)\s*[?!.]*\s*$/i.test(msg.text ?? ''))) return this.sendCapabilities(chatId);
@@ -266,11 +266,13 @@ export class Bot {
     if (typeof q.data === 'string' && q.data.startsWith('ag|')) return this.onAgentButton(q);
     if (typeof q.data === 'string' && /^q\|\d$/.test(q.data)) {
       // A ready-made example: run it as if the owner typed it.
-      const ex = quickExamples({ gh: ghReadEnabled(), agent: agentEnabled() })[Number(q.data.slice(2))];
+      // The text of the pressed button (the list may have changed since), and only if it's still an example.
+      const pressed = (q.message?.reply_markup?.inline_keyboard ?? []).flat().find((b: { callback_data?: string }) => b.callback_data === q.data)?.text;
+      const ex = quickExamples({ gh: ghReadEnabled(), agent: agentEnabled() }).find((t) => t.slice(0, 60) === pressed);
       await this.tg.call('answerCallbackQuery', { callback_query_id: q.id }).catch(() => {});
       const chatId = q.message?.chat?.id;
       if (!ex || !chatId) return;
-      const forAgent = agentEnabled() ? agentRequest(ex) : null;
+      const forAgent = this.agentText(ex);
       if (forAgent) return this.toAgent(chatId, forAgent, `<i>${esc(ex)}</i>\n\n`);
       if (assistantEnabled()) return this.onText(chatId, ex, `<i>${esc(ex)}</i>\n\n`);
       return;
@@ -457,6 +459,14 @@ export class Bot {
    * Hands an owner's request to the external agent (see plan/agent.ts) and says so in the chat.
    * Callers pass only the owner's own words — never forwarded content.
    */
+  /** "Клод, …" → a request for the agent, or for the read-only GitHub answers (which work without the agent). */
+  private agentText(text: string, fallback: string | null = null): string | null {
+    const req = agentRequest(text) ?? fallback;
+    if (!req) return null;
+    if (agentEnabled()) return req;
+    return ghReadEnabled() && isGhQuestion(req) ? req : null;
+  }
+
   private async toAgent(chatId: number, request: string, prefix = '', reply: { task: string; msgId: number } | null = null): Promise<{ ok: boolean; text: string; speech?: string }> {
     const answerTo = reply?.task ?? null;
     // A question about GitHub's state is answered here in seconds (read-only); the agent is for changes.
@@ -584,7 +594,7 @@ export class Bot {
     const owner = this.owner;
     if (!owner) return null;
     const prefix = `📱 <i>${voice ? 'Голос из приложения' : 'Из приложения'}: ${esc(text)}</i>\n\n`;
-    const forAgent = agentEnabled() ? agentRequest(text) : null;
+    const forAgent = this.agentText(text);
     if (forAgent) return { ...(await this.toAgent(owner, forAgent, prefix)), notes: [] as string[] };
     if (!assistantEnabled()) return null;
     return this.onText(owner, text, prefix);
@@ -599,7 +609,7 @@ export class Bot {
     if (!owner) return 'Ассистент не подключён.';
     const label = opts.voice ? '🎙 Часы' : '🗣 Siri';
     // opts.agent: the watch's "Claude" button — every recording goes to the agent, no trigger word needed.
-    const forAgent = allowAgent && agentEnabled() ? (agentRequest(text) ?? (opts.agent ? voiceRequest(text) : null)) : null;
+    const forAgent = allowAgent ? this.agentText(text, opts.agent ? voiceRequest(text) : null) : null;
     if (forAgent) {
       const r = await this.toAgent(owner, forAgent, `${label}: <i>${esc(text)}</i>\n\n`);
       return r.speech ?? (r.ok ? 'Передал Клоду. Ответ придёт в Телеграм.' : 'Не получилось передать Клоду, подробности в Телеграме.');
@@ -654,7 +664,7 @@ export class Bot {
     if (!text) return this.send(chatId, '🎙 Ничего не расслышал.');
     const answerTo = this.questionTaskOf(msg); // a voice reply to the agent's question
     if (answerTo) return this.toAgent(chatId, text, `🎙 <i>${esc(text)}</i>\n\n`, answerTo);
-    const forAgent = agentEnabled() ? agentRequest(text) : null;
+    const forAgent = this.agentText(text);
     if (forAgent) return this.toAgent(chatId, forAgent, `🎙 <i>${esc(text)}</i>\n\n`);
     if (!assistantEnabled()) return this.send(chatId, `🎙 <i>${esc(text)}</i>\n\nАссистент не подключён — голосом можно только обратиться к агенту: «Клод, …».`);
     return this.onText(chatId, text, `🎙 <i>${esc(text)}</i>\n\n`);

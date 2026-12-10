@@ -119,8 +119,10 @@ export function syncWorkouts(text: string): { workouts: number } {
       energyKcal: e !== null && e > 0 && e < 10000 ? e : null, distanceKm: d !== null && d > 0 && d < 500 ? d : null, hrAvg: null, hrMax: null,
     });
   }
-  if (ws.length) tx(() => writeWorkouts(ws));
-  return { workouts: ws.length };
+  // A workout already stored (e.g. from export.zip, with pulse) is kept: the Shortcut only adds new ones.
+  const fresh = ws.filter((w) => !db.prepare('SELECT 1 FROM workouts WHERE start_ms BETWEEN ? AND ? AND source <> ?').get(w.startMs - 120000, w.startMs + 120000, w.source));
+  if (fresh.length) tx(() => writeWorkouts(fresh));
+  return { workouts: fresh.length };
 }
 
 export function syncHealth(data: Record<string, unknown>) {

@@ -54,7 +54,8 @@ export async function weeklyReview(today: string): Promise<string> {
     `🗓 <b>Неделя ${shift(today, -6).slice(8, 10)}.${shift(today, -6).slice(5, 7)}–${today.slice(8, 10)}.${today.slice(5, 7)}</b>`,
     ...facts.map((f) => `• ${esc(f)}`),
     ...(goals.length ? ['', '<b>🎯 Цели</b>', ...goals.map((g) => esc(g))] : []),
-    ...lenses.map((r) => `\n${esc(r.text)}`),
+    // Within Telegram's 4096 characters: lenses only while they fit.
+    ...lenses.reduce((acc: string[], r) => (acc.join('').length + r.text.length < 1800 ? [...acc, `\n${esc(r.text)}`] : acc), []),
     ...(points.length ? ['', '<b>Выводы</b>', ...points.map((p) => `• ${esc(p)}`)] : []),
   ].join('\n');
 }

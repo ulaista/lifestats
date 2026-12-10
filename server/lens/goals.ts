@@ -3,7 +3,7 @@
 import { db } from '../db.ts';
 import { nowLocal } from '../plan/store.ts';
 import { BY_ID, SPEND_CATEGORIES, shift } from './catalog.ts';
-import { fmt } from './engine.ts';
+import { fmt, values } from './engine.ts';
 
 db.exec(`CREATE TABLE IF NOT EXISTS goals (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -59,8 +59,9 @@ export function goalProgress(g: Goal, today: string): { line: string; ok: boolea
   const s = BY_ID.get(g.rule.series)!;
   const dow = (new Date(today + 'T12:00:00Z').getUTCDay() + 6) % 7;
   const from = g.rule.period === 'week' ? shift(today, -dow) : today.slice(0, 8) + '01';
-  const xs = [...s.rows(from, today, { category: g.rule.category }).values()];
-  if (!xs.length && !s.zero) return { line: `${g.title}: нет данных`, ok: null };
+  const to = s.today ? today : shift(today, -1); // complete days only (sleep: last night counts)
+  const xs = to < from ? [] : [...values(s, from, to, { category: g.rule.category }).values()];
+  if (!xs.length) return { line: `${g.title}: пока нет полных дней`, ok: null };
   const v = g.rule.agg === 'sum' ? xs.reduce((a, b) => a + b, 0) : xs.reduce((a, b) => a + b, 0) / xs.length;
   const ok = g.rule.op === '>=' ? v >= g.rule.target : v <= g.rule.target;
   const left = g.rule.agg === 'sum' && g.rule.op === '<=' && ok ? ` · осталось ${fmt(g.rule.target - v, s.unit, 'sum')}` : '';

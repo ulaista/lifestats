@@ -78,7 +78,7 @@ const GROUPS: [RegExp, string[]][] = [
   [/распредел|расставь|раскидай|свобод|успею|окн|спланируй|когда сделать/i, ['get_free_time', 'schedule_tasks']],
   [/связ|влия|закономер|инсайт|дела и здоров/i, ['get_insights']],
   [/напоминани|reminders/i, ['add_reminder']],
-  [/запомни|помни|забудь|M#|что ты (знаешь|помнишь) обо мне|мои факты|предпочитаю|я не (ем|пью|люблю)/i, ['remember', 'forget', 'list_memory']],
+  [/запомни|помнишь|забудь|M#|что ты (знаешь|помнишь) обо мне|мои факты|предпочитаю|я не (ем|пью|люблю)/i, ['remember', 'forget', 'list_memory']],
   [/цел[ьи]|C#|хочу (спать|ходить|тратить|проходить|тренир)|не больше .* (в|за) (месяц|неделю)|не меньше .* (в|за) (день|неделю)/i, ['set_goal', 'list_goals', 'delete_goal']],
   [/сигнал|G#|предупреди|(сообщи|напиши|скажи|дай знать),? (мне )?(если|когда)|если .*подряд/i, ['add_signal', 'list_signals', 'update_signal', 'delete_signal']],
   [/влия|завис|сравни|в среднем|среднее|по дням недели|по неделям|по месяцам|тренд|динамик|аналит|линз|L#|закреп|открепи|выходн.*будн|сколько.*(трач|сплю|спал|шаг|хожу|слуша|сижу|тренир)|как (меняется|изменил)|когда я (лучше|больше|меньше)/i, ['make_lens', 'run_lens', 'list_lenses', 'update_lens', 'delete_lens']],
@@ -378,7 +378,9 @@ export async function ask(userText: string, remember = true, only?: string[]): P
     ...history,
     { role: 'user', content: `${context()}${scheduleHint(userText)}\n\nСообщение пользователя:\n${userText}` },
   ];
-  const tools = only ? TOOLS.filter((x) => only.includes(x.function.name)) : toolsFor([userText, ...history.slice(-2).map((h) => h.content)]);
+  // Long-term memory only from the owner's own messages: never from routines (their input may be web pages).
+  const tools = (only ? TOOLS.filter((x) => only.includes(x.function.name)) : toolsFor([userText, ...history.slice(-2).map((h) => h.content)]))
+    .filter((x) => remember || !['remember', 'forget'].includes((x as { function: { name: string } }).function.name));
   const touched = new Set<number>(), spent = new Set<number>();
   notes = [];
   const actions: string[] = [];

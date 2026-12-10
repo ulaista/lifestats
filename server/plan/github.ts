@@ -1,6 +1,7 @@
 // Fast GitHub answers inside lifestats (1–3 s) for questions like «Клод, что с CI?» / «какие у меня PR?»,
 // instead of starting the coding agent in GitHub Actions (~45 s). Read-only: a separate fine-grained token
 // with read access only (GITHUB_READ_TOKEN), GET requests only, nothing from GitHub goes to the AI.
+import crypto from 'node:crypto';
 import { kvGet, kvSet } from '../db.ts';
 
 const API = 'https://api.github.com';
@@ -8,7 +9,7 @@ export const ghReadEnabled = () => Boolean(process.env.GITHUB_READ_TOKEN);
 
 /** Questions about the state of things — not requests to change something (those go to the agent). */
 const ASKS = /(ci\b|сборк|билд|тест|деплой|actions|workflow|воркфлоу|пайплайн|\bpr\b|\bпр\b|пулл?[ -]?реквест|пул[ -]?реквест|issue|ишью|иш(ь)?ю|гитхаб|github)/i;
-const CHANGES = /(почини|чини|исправ|поправ|добав|удали|смерж|мерж|влей|задеплой|выкат|созда|измени|закрой|сделай|напиши|перезапуст|запусти|обнови|переименуй|отрефактор|реализуй|допиши)/i;
+const CHANGES = /(почини|чини|исправ|поправ|добав|удали|смерж|смёрж|мерж|мёрж|влей|откат|верни|разбер|задеплой|выкат|созда|измени|закрой|сделай|напиши|перезапуст|запусти|обнови|переименуй|отрефактор|реализуй|допиши)/i;
 export function isGhQuestion(text: string): boolean { return ASKS.test(text) && !CHANGES.test(text); }
 
 type GetJson = (path: string) => Promise<any>;
@@ -30,11 +31,12 @@ const ago = (iso: string, now: number) => { const m = Math.round((now - Date.par
 const RUN_ICON: Record<string, string> = { success: '✅', failure: '❌', cancelled: '⏹', timed_out: '⌛', action_required: '✋', skipped: '⏭' };
 
 async function login(get: GetJson): Promise<string> {
-  const cached = kvGet('gh:login');
-  if (cached) return cached;
+  const fp = crypto.createHash('sha256').update(String(process.env.GITHUB_READ_TOKEN)).digest('hex').slice(0, 12);
+  const [cfp, cached] = (kvGet('gh:login') ?? '').split(':');
+  if (cfp === fp && cached) return cached; // a new token → ask again
   const u = await get('/user');
   if (!NAME.test(String(u?.login ?? ''))) throw new Error('не удалось узнать владельца токена');
-  kvSet('gh:login', u.login);
+  kvSet('gh:login', `${fp}:${u.login}`);
   return u.login;
 }
 

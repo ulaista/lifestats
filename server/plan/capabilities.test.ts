@@ -13,3 +13,11 @@ test('capabilities: examples follow the data that exists; text lists only what i
   assert.match(t, /Своя аналитика/);
   assert.doesNotMatch(t, /Claude-агенту|что с CI/);
 });
+
+test('capabilities: signal and lens lines are HTML-escaped («Сон < 6 ч» must not break the message)', async () => {
+  const { addSignal } = await import('../lens/signals.ts');
+  addSignal('Мало <сна>', { series: 'sleep_hours', op: '<', value: 6, days: 3 });
+  const t = capabilitiesText({ gh: false, agent: false, assistant: true });
+  assert.match(t, /«Мало  сна» — Сон &lt; 6 ч/); // the title is cleaned on save, the rule is escaped on output
+  assert.doesNotMatch(t.replace(/<\/?(b|i)>/g, ''), /[<>]/);
+});

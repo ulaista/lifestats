@@ -49,9 +49,9 @@ export interface LensRow { label: string; value: number | null; n: number }
 export interface LensResult { title: string; from: string; to: string; unit: Unit; rows: LensRow[]; text: string; facts: string; enough: boolean }
 
 const DOW = ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'];
-const MIN_N = 3, MAX_ROWS = 20; // a lens stays readable and fits a Telegram message with the digest
+const MIN_N = 3, MAX_ROWS = 31; // a lens stays readable and fits a Telegram message with the digest
 
-function values(s: Series, from: string, to: string, opt: { category?: string }): Map<string, number> {
+export function values(s: Series, from: string, to: string, opt: { category?: string }): Map<string, number> {
   const m = s.rows(from, to, opt);
   if (!s.zero) return m;
   const start = [from, firstDate(s.id) ?? from].sort()[1];

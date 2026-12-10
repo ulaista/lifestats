@@ -31,3 +31,7 @@ test('ghAnswer: GET only, token never in the answer, failures summarised', async
   assert.ok(!down.text.includes('SECRET'));
   delete process.env.GITHUB_READ_TOKEN; delete process.env.GITHUB_READ_REPOS;
 });
+
+test('isGhQuestion: more change verbs go to the agent', () => {
+  for (const q of ['смёржи PR', 'откати деплой', 'разберись, почему упал CI']) assert.equal(isGhQuestion(q), false, q);
+});

@@ -17,7 +17,7 @@ const token = process.env.INGEST_TOKEN || '';
 if (!/^https:\/\//.test(base) || !token) { console.error('Нужны LIFESTATS_URL (https://…) и INGEST_TOKEN в .env'); process.exit(1); }
 
 const cacheFile = path.join(root, 'data', 'mac-music-cache.json');
-type Cache = { tracks: Record<string, [number, string | null]>; now: string; sentAt?: number };
+type Cache = { tracks: Record<string, [number, string | null]>; now: string; sentAt?: number; baselineDone?: boolean };
 let cache: Cache = { tracks: {}, now: '' };
 try { cache = JSON.parse(fs.readFileSync(cacheFile, 'utf8')); } catch { /* first run: send everything */ }
 
@@ -32,7 +32,9 @@ for (let i = 0; i < snap.id.length; i++) {
 const now = JSON.stringify(snap.now ?? null);
 // Nothing new: still a heartbeat every 3 h, so the watchdog knows the Mac is alive.
 if (!idx.length && now === cache.now && Date.now() - (cache.sentAt ?? 0) < 3 * 3600_000) { console.log('без изменений'); process.exit(0); }
-const baseline = Object.keys(cache.tracks).length === 0;
+// Until one full sync went through, tracks unknown to the server are a baseline (a failed chunk mid-way
+// must not turn the rest of the library's history into new plays on the next run).
+const baseline = !cache.baselineDone;
 
 const pick = (ix: number[]): MusicSnap => ({
   now: snap.now ?? null, baseline,
@@ -56,4 +58,6 @@ for (let off = 0; off === 0 || off < idx.length; off += CHUNK) {
   fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
   fs.writeFileSync(cacheFile, JSON.stringify(cache));
 }
+cache.baselineDone = true;
+fs.writeFileSync(cacheFile, JSON.stringify(cache));
 console.log(`отправлено треков: ${idx.length}, новых прослушиваний: ${added}`);

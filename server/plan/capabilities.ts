@@ -6,6 +6,7 @@ import { listSignals, signalLine } from '../lens/signals.ts';
 import { listMemory } from './memory.ts';
 
 const has = (sql: string) => Boolean(db.prepare(sql).get());
+const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 /** Examples that will work with the data that exists (index = button id). */
 export function quickExamples(opts: { gh: boolean; agent: boolean }): string[] {
@@ -31,8 +32,8 @@ export function capabilitiesText(opts: { gh: boolean; agent: boolean; assistant:
     opts.gh ? '⚙️ «Клод, что с CI / какие PR?» — отвечу за пару секунд.' : '',
     opts.agent ? '🤖 «Клод, почини/добавь …» — задача уйдёт Claude-агенту, ответ придёт сюда.' : '',
     '',
-    lenses.length ? `Твои линзы: ${lenses.slice(0, 5).map(lensLine).join('; ')}${lenses.length > 5 ? ` и ещё ${lenses.length - 5}` : ''}` : '',
-    signals.length ? `Сигналы: ${signals.slice(0, 5).map(signalLine).join('; ')}` : '',
+    lenses.length ? `Твои линзы: ${esc(lenses.slice(0, 5).map(lensLine).join('; '))}${lenses.length > 5 ? ` и ещё ${lenses.length - 5}` : ''}` : '',
+    signals.length ? `Сигналы: ${esc(signals.slice(0, 5).map(signalLine).join('; '))}` : '',
     mem.length ? `Помню о тебе фактов: ${mem.length}.` : '',
     'Попробуй кнопкой 👇 · /status — что с источниками данных',
   ].filter((x) => x !== '').join('\n');
