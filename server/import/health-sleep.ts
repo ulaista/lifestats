@@ -3,7 +3,7 @@
 // One sample per line: start|end|value|source (dates in ISO 8601 with time).
 import { db, tx } from '../db.ts';
 import { rebuildDaily, rebuildSleep } from '../derive.ts';
-import { writeHourly, writeSleep, type SleepSeg } from './store.ts';
+import { writeHourly, writeSleep, writeWorkouts, activityName, type SleepSeg, type Workout } from './store.ts';
 import { T } from '../stats/queries.ts';
 import { addDays, nightKey } from '../lib/time.ts';
 
@@ -105,8 +105,27 @@ export function syncActivity(field: string, text: string): { samples: number; da
 }
 
 /** POST /health body: { sleep?, steps?, energy?, distance? } — each a text of sample lines. */
+/** Workouts from the Shortcut: "start|end|type|energy kcal|distance km|source" per line (energy/distance optional). */
+export function syncWorkouts(text: string): { workouts: number } {
+  const ws: Workout[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    const [a, b, type = '', energy = '', dist = '', ...rest] = line.split('|').map((x) => x.trim());
+    const startMs = Date.parse(a ?? ''), endMs = Date.parse(b ?? '');
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs || endMs - startMs > 12 * 3600000 || !type) continue;
+    const e = num(energy), d = num(dist);
+    ws.push({
+      source: `Health: ${rest.join('|').trim() || 'iPhone'}`.slice(0, 80), activity: activityName(type).slice(0, 60),
+      startLocal: local(startMs), endLocal: local(endMs), startMs, durationMin: Math.round((endMs - startMs) / 60000),
+      energyKcal: e !== null && e > 0 && e < 10000 ? e : null, distanceKm: d !== null && d > 0 && d < 500 ? d : null, hrAvg: null, hrMax: null,
+    });
+  }
+  if (ws.length) tx(() => writeWorkouts(ws));
+  return { workouts: ws.length };
+}
+
 export function syncHealth(data: Record<string, unknown>) {
   const out: Record<string, unknown> = {};
+  if (typeof data.workouts === 'string') out.workouts = syncWorkouts(data.workouts);
   if (typeof data.sleep === 'string') out.sleep = syncSleep(parseSleepText(data.sleep));
   for (const f of [...Object.keys(ACTIVITY), ...Object.keys(DISCRETE)]) if (typeof data[f] === 'string') out[f] = syncActivity(f, data[f] as string);
   return out;

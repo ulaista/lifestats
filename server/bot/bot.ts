@@ -15,6 +15,9 @@ import { num, plural } from '../lib/format.ts';
 import { importAny } from '../import/index.ts';
 import { macMusicState } from '../import/mac-music.ts';
 import { checkSignals } from '../lens/signals.ts';
+import { nextAnomaly } from '../plan/anomaly.ts';
+import { weeklyReview, weeklyDue } from '../plan/weekly.ts';
+import { canNudge } from '../plan/notify.ts';
 import { watchState } from '../watch.ts';
 import * as P from '../plan/store.ts';
 import { ask, assistantEnabled, resetHistory, runRoutine, statsText } from '../plan/assistant.ts';
@@ -755,6 +758,19 @@ export class Bot {
       if (kvGet('signals:hour') === now.slice(0, 13)) return;
       kvSet('signals:hour', now.slice(0, 13));
       for (const m of checkSignals(now)) { await this.send(owner, esc(m)); sent++; }
+    });
+    // Something unusual in the owner's own data: at most one unsolicited message a day, after noon.
+    await step('аномалии', async () => {
+      if (kvGet('anomaly:day') === today || now.slice(11, 16) < '12:30') return;
+      const gate = canNudge(now);
+      if (!gate.ok) return;
+      kvSet('anomaly:day', today);
+      const a = nextAnomaly(today);
+      if (a) { await this.send(owner, esc(a.text)); gate.take(); sent++; }
+    });
+    await step('недельный обзор', async () => {
+      if (!weeklyDue(now)) return;
+      await this.send(owner, await weeklyReview(today)); sent++;
     });
     await step('разбор', async () => {
       const dk = assistantEnabled() ? dueDigest(now) : null;

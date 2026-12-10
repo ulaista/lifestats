@@ -43,6 +43,9 @@ Apple не даёт серверам доступ к «Здоровью», Ка�
 Так же по желанию: **Resting Heart Rate** (поле `resting`), **Heart Rate Variability** (`hrv`),
 **Walking Heart Rate Average** (`walkhr`), **Exercise Minutes** (`exercise`, с Group by Hour), **Flights Climbed** (`flights`, с Group by Hour).
 
+**Блок «Тренировки»** — **Find Health Samples** Type **Workouts**, Start Date **is in the last 7 days**. Внутри Repeat:
+`Start Date` `|` `End Date` `|` `Type` `|` `Active Energy` `|` `Distance` `|` `Source` → Combine Text → поле `workouts`.
+
 **Отправка** — **Get Contents of URL** `$SERVER/health`, POST, ключ данных, Request Body **JSON**:
 `steps` = Combined Text (шаги), `sleep` = Combined Text (сон), `energy` = Combined Text (энергия, если есть),
 `heart` = Combined Text (пульс) и остальные поля из списка выше, если добавили.

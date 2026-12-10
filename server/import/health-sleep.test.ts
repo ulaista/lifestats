@@ -18,3 +18,10 @@ test('syncHealth: pulse is averaged per hour with min/max, steps are summed', ()
   const steps = db.prepare("SELECT value FROM q_daily WHERE type LIKE '%StepCount' AND date = '2026-12-10'").get() as { value: number };
   assert.equal(steps.value, 350);
 });
+
+test('syncHealth: workouts from the Shortcut', () => {
+  const r = syncHealth({ workouts: '2026-12-10T08:00:00+03:00|2026-12-10T08:45:00+03:00|Running|412 kcal|7,2 km|Apple Watch\nbroken line\n2026-12-10T09:00:00+03:00|2026-12-10T08:00:00+03:00|Walking' });
+  assert.deepEqual(r.workouts, { workouts: 1 });
+  const w = db.prepare('SELECT activity, date, duration_min, energy_kcal, distance_km FROM workouts').get() as Record<string, unknown>;
+  assert.deepEqual({ ...w }, { activity: 'Running', date: '2026-12-10', duration_min: 45, energy_kcal: 412, distance_km: 7.2 });
+});
