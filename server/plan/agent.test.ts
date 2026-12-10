@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { agentConfig, agentRequest, isForwarded, rateCheck, dispatchAgent, type AgentConfig } from './agent.ts';
+import { agentConfig, agentRequest, isForwarded, rateCheck, dispatchAgent, voiceRequest, type AgentConfig } from './agent.ts';
 
 test('agentRequest: only an explicit address to the agent', () => {
   assert.equal(agentRequest('Клод, добавь поле комментария'), 'добавь поле комментария');
@@ -101,4 +101,13 @@ test('dispatchAgent: rate limit stops extra runs before calling GitHub', async (
   assert.match((third as { error: string }).error, /лимит 2/);
   assert.equal(calls, 2);
   assert.equal((await dispatchAgent('d', tight, ok, t0 + 3_600_001)).ok, true);
+});
+
+test('voiceRequest: the watch button sends real requests only', () => {
+  assert.equal(voiceRequest('добавь тёмную тему в lifestats'), 'добавь тёмную тему в lifestats');
+  assert.equal(voiceRequest('ответ: в lifestats'), 'ответ: в lifestats');
+  assert.equal(voiceRequest('Продолжение следует...'), null);
+  assert.equal(voiceRequest('Субтитры сделал редактор'), null);
+  assert.equal(voiceRequest('...'), null);
+  assert.equal(voiceRequest('привет'), null);
 });

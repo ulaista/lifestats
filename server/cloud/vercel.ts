@@ -185,15 +185,39 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       const ask = process.env.ASK_TOKEN ?? '', got = bearer(req);
       const okNew = Boolean(ask) && safeEqual(got, ask);
       const okOld = !kvGet('ask:migrated') && Boolean(process.env.INGEST_TOKEN) && safeEqual(got, process.env.INGEST_TOKEN!);
-      if (!okNew && !okOld) return json(res, 403, { error: 'forbidden' });
-      if (okNew && !kvGet('ask:migrated')) kvSet('ask:migrated', new Date().toISOString());
-      const raw = await body(req, 100_000);
-      let text = raw;
-      try { const j = JSON.parse(raw); text = String(j.text ?? j.q ?? ''); } catch { /* plain text body */ }
-      if (!text.trim()) return json(res, 400, { error: 'empty' });
-      // Only the Siri key may start the external agent; the old shared data key just talks to the assistant.
-      const speech = await bot.siri(text.trim().slice(0, 2000), okNew);
-      return json(res, 200, { ok: true, speech });
+      // Every answer carries "speech": the Shortcut reads it aloud, and a missing key would fail the Shortcut.
+      if (!okNew && !okOld) return json(res, 403, { error: 'forbidden', speech: 'Неверный ключ Siri.' });
+      try {
+        if (okNew && !kvGet('ask:migrated')) kvSet('ask:migrated', new Date().toISOString());
+        // ?agent=1 — the watch's "Claude" button: the whole request goes to the agent.
+        const toAgent = url.searchParams.get('agent') === '1';
+        const type = String(req.headers['content-type'] || '');
+        let text = '', heard = '';
+        // octet-stream counts as audio only for the agent button: older text Shortcuts may send it as a file.
+        if (/^audio\//.test(type) || (toAgent && /octet-stream/.test(type))) {
+          // A recording instead of Apple's dictation: Whisper understands Russian much better. Siri key only.
+          if (!okNew) return json(res, 403, { error: 'forbidden', speech: 'Запись принимается только с ключом Siri.' });
+          let buf: Buffer;
+          try { buf = await bodyBuf(req, 4_000_000); } catch { return json(res, 413, { error: 'too large', speech: 'Запись слишком длинная, до трёх минут.' }); }
+          if (buf.length < 800) return json(res, 400, { error: 'short', speech: 'Запись слишком короткая.' });
+          const ext = /ogg|opus/.test(type) ? 'ogg' : /wav/.test(type) ? 'wav' : /mpeg|mp3/.test(type) ? 'mp3' : /webm/.test(type) ? 'webm' : 'm4a';
+          try { heard = text = (await transcribe(buf, `voice.${ext}`)).trim(); }
+          catch (e) { console.warn('[ask] stt', (e as Error).message); return json(res, 502, { error: 'stt', speech: 'Не смог расшифровать запись.' }); }
+          if (!text) return json(res, 400, { error: 'empty', speech: 'Ничего не расслышал.' });
+        } else {
+          let raw: string;
+          try { raw = await body(req, 100_000); } catch { return json(res, 413, { error: 'too large', speech: 'Слишком длинный запрос.' }); }
+          text = raw;
+          try { const j = JSON.parse(raw); text = String(j.text ?? j.q ?? ''); } catch { /* plain text body */ }
+        }
+        if (!text.trim()) return json(res, 400, { error: 'empty', speech: 'Пустой запрос.' });
+        // Only the Siri key may start the external agent; the old shared data key just talks to the assistant.
+        const speech = await bot.siri(text.trim().slice(0, 2000), okNew, { agent: toAgent, voice: Boolean(heard) });
+        return json(res, 200, { ok: true, heard, speech });
+      } catch (e) {
+        console.error('[ask]', e);
+        return json(res, 500, { error: 'server', speech: 'Ошибка на сервере, попробуй ещё раз.' });
+      }
     }
 
     // The external agent's answer (plan/agent.ts). Its key can only post a message to the owner, so the

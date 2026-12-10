@@ -117,3 +117,16 @@ export async function dispatchWorkflow(cfg: AgentConfig, workflow: string, input
     : `GitHub ответил ${res.status}`;
   return { ok: false, error: detail ? `${why}: ${detail}` : why };
 }
+
+// Whisper "hears" these in silence or noise (subtitle credits from its training data).
+const STT_NOISE = /продолжение следует|субтитр|спасибо за просмотр|подписывайтесь на канал|редактор субтитров|корректор/iu;
+
+/**
+ * A recording from the watch's "Claude" button goes to the agent without a trigger word — but only if it
+ * really is a request: at least two words and not one of Whisper's silence hallucinations.
+ */
+export function voiceRequest(text: string): string | null {
+  const t = text.trim();
+  if (!/[\p{L}\p{N}]/u.test(t) || t.split(/\s+/).length < 2 || (STT_NOISE.test(t) && t.length < 80)) return null;
+  return t.slice(0, MAX_TEXT);
+}

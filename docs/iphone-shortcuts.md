@@ -140,11 +140,19 @@ Calendar → Calendar Accounts → Add Account → Other → **Add Subscribed Ca
 
 ### Кнопка «Клод» на часах (внешний агент, одним нажатием)
 
-Если подключён агент ([assistant.md](assistant.md)): сделайте копию команды выше и назовите её `Клод`.
-Перед **Get Contents of URL** добавьте действие **Text** с содержимым `Клод, ` + *Dictated Text* и
-отправляйте в `text` его, а не Dictated Text. В ⓘ команды включите **Show on Apple Watch**, затем
-добавьте её на циферблат (осложнение «Команды») или на кнопку действия Apple Watch Ultra.
-Нажал → надиктовал → задача ушла агенту; ответ и вопросы агента приходят в чат с ботом.
+Если подключён агент ([assistant.md](assistant.md)), сделайте отдельную команду (название — фраза для Siri,
+например `Watch Claude`). Голос лучше отправлять записью — Whisper на сервере расшифровывает русский
+точнее, чем диктовка Apple:
+1. **Record Audio** (Start Recording: Immediately, Finish: On Tap).
+2. **Get Contents of URL** `$SERVER/ask?agent=1`, POST, заголовок `Authorization: Bearer <ключ Siri>`,
+   Request Body **File** = Recorded Audio.
+3. **Get Dictionary Value** `speech` → **Speak Text** (русский голос).
+
+С `?agent=1` весь запрос уходит агенту — слово «Клод» говорить не нужно; ответ на вопрос агента —
+«ответ: …». Если **Record Audio** недоступен на часах, вместо шагов 1–2 используйте **Dictate Text** и
+JSON `text` = Dictated Text с тем же `?agent=1`. В ⓘ команды включите **Show on Apple Watch** и добавьте
+её на циферблат (осложнение «Команды») или на кнопку действия Apple Watch Ultra. Ответ и вопросы агента
+приходят в чат с ботом.
 
 ---
 

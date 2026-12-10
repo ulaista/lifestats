@@ -29,7 +29,7 @@ import * as R from '../plan/routines.ts';
 import * as M from '../plan/money.ts';
 import { transcribe, voiceEnabled } from '../plan/voice.ts';
 import { feedKey } from '../plan/ics.ts';
-import { agentEnabled, agentRequest, dispatchAgent, isForwarded } from '../plan/agent.ts';
+import { agentEnabled, agentRequest, dispatchAgent, isForwarded, voiceRequest } from '../plan/agent.ts';
 import { applyReport, confirmOp, continueTask, createTask, declineOp, deployPr, failTask, newTaskId, opTitle, pendingQuestion, spokenAnswer } from '../plan/agent-tasks.ts';
 
 const COMMANDS: [string, string][] = [
@@ -570,16 +570,19 @@ export class Bot {
    * Siri: the iPhone Shortcut sends dictated text; the answer is spoken, and the chat gets the same reply.
    * allowAgent is false for the old shared data key: only the Siri key (ASK_TOKEN) may start the agent.
    */
-  async siri(text: string, allowAgent = false): Promise<string> {
+  async siri(text: string, allowAgent = false, opts: { agent?: boolean; voice?: boolean } = {}): Promise<string> {
     const owner = this.owner;
     if (!owner) return 'Ассистент не подключён.';
-    const forAgent = allowAgent && agentEnabled() ? agentRequest(text) : null;
+    const label = opts.voice ? '🎙 Часы' : '🗣 Siri';
+    // opts.agent: the watch's "Claude" button — every recording goes to the agent, no trigger word needed.
+    const forAgent = allowAgent && agentEnabled() ? (agentRequest(text) ?? (opts.agent ? voiceRequest(text) : null)) : null;
     if (forAgent) {
-      const r = await this.toAgent(owner, forAgent, `🗣 <i>Siri: ${esc(text)}</i>\n\n`);
+      const r = await this.toAgent(owner, forAgent, `${label}: <i>${esc(text)}</i>\n\n`);
       return r.ok ? 'Передал Клоду. Ответ придёт в Телеграм.' : 'Не получилось передать Клоду, подробности в Телеграме.';
     }
+    if (opts.agent) return !allowAgent ? 'Этот ключ не может запускать Клода.' : !agentEnabled() ? 'Клод не подключён.' : 'Ничего не расслышал, повтори, пожалуйста.';
     if (!assistantEnabled()) return 'Ассистент не подключён.';
-    const r = await this.onText(owner, text, `🗣 <i>Siri: ${esc(text)}</i>\n\n`);
+    const r = await this.onText(owner, text, `${label}: <i>${esc(text)}</i>\n\n`);
     if (!r) return 'Ассистент сейчас недоступен, попробуй через минуту.';
     const WD: Record<string, string> = { пн: 'понедельник', вт: 'вторник', ср: 'среда', чт: 'четверг', пт: 'пятница', сб: 'суббота', вс: 'воскресенье' };
     return r.text.replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu, '')
