@@ -14,6 +14,7 @@ import * as Q from '../stats/queries.ts';
 import { num, plural } from '../lib/format.ts';
 import { importAny } from '../import/index.ts';
 import { macMusicState } from '../import/mac-music.ts';
+import { checkSignals } from '../lens/signals.ts';
 import { watchState } from '../watch.ts';
 import * as P from '../plan/store.ts';
 import { ask, assistantEnabled, resetHistory, runRoutine, statsText } from '../plan/assistant.ts';
@@ -748,6 +749,12 @@ export class Bot {
         kvSet('subs:day', today);
         for (const m of runSubs(today)) { await this.send(owner, esc(m)).catch((e) => console.error('[subs]', e.message)); sent++; }
       }
+    });
+    // Owner's signals ("sleep < 6 h three days in a row"): hourly, by code, silent at night.
+    await step('сигналы', async () => {
+      if (kvGet('signals:hour') === now.slice(0, 13)) return;
+      kvSet('signals:hour', now.slice(0, 13));
+      for (const m of checkSignals(now)) { await this.send(owner, esc(m)); sent++; }
     });
     await step('разбор', async () => {
       const dk = assistantEnabled() ? dueDigest(now) : null;

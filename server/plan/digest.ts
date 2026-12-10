@@ -8,12 +8,16 @@ import * as Q from '../stats/queries.ts';
 import * as P from './store.ts';
 import * as M from './money.ts';
 import { completeJSON, assistantEnabled } from './assistant.ts';
+import { numbersOk } from '../lib/numbers.ts';
+import { pinnedLenses, run as runSavedLens } from '../lens/store.ts';
 
 export type DigestKind = 'morning' | 'evening';
 export interface Fact { icon: string; label: string; value: string; note?: string; tone?: 'good' | 'bad' | null }
 export interface Digest {
   kind: DigestKind; date: string; at: string;
   facts: Fact[]; headline: string | null; insights: string[]; recs: string[]; error?: string;
+  /** Pinned lenses (code-computed text), shown under the AI part. */
+  lenses?: string[];
 }
 
 const T = Q.T;
@@ -133,23 +137,6 @@ function weekStats(today: string): string {
 
 const factLine = (x: Fact) => `${x.label}: ${x.value}${x.note ? ` (${x.note})` : ''}`;
 
-/**
- * Numbers with 2+ digits (and clock times) the model may quote: only those present in the input.
- * Recommendations may also name round targets ("30 минут", "до 23:30", "8 000 шагов") — not statistics.
- */
-const ROUND_MIN = new Set([10, 15, 20, 30, 40, 45, 60, 90, 120]);
-function numbersOk(text: string, source: string, targets = false): boolean {
-  const norm = (s: string) => s.replace(/(\d)[\s\u00a0\u202f](?=\d{3}\b)/g, '$1');
-  const src = norm(source);
-  const nums = norm(text).match(/\d+(?::\d{2}|[.,]\d+)?/g) ?? [];
-  return nums.every((n) => {
-    if (n.replace(/[.,]\d+$/, '').length < 2 || src.includes(n)) return true;
-    if (!targets) return false;
-    if (/^\d{1,2}:(00|30)$/.test(n)) return true;
-    const v = Number(n.replace(',', '.'));
-    return ROUND_MIN.has(v) || (v >= 500 && v % 500 === 0);
-  });
-}
 
 const SYSTEM = [
   'Ты — личный аналитик дня. По фактам (сон, активность, расписание, траты) пишешь короткий разбор по-русски.',
@@ -167,10 +154,14 @@ export async function makeDigest(kind: DigestKind): Promise<Digest> {
   const today = P.todayLocal();
   const facts = buildFacts(kind, today);
   const d: Digest = { kind, date: today, at: P.nowLocal(), facts, headline: null, insights: [], recs: [] };
+  // The owner's own analytics pinned to this digest: computed by code, also given to the AI as facts.
+  const lensOut = pinnedLenses(kind).flatMap((l) => { try { const r = runSavedLens(l); return [{ text: r.text, facts: `${l.title}:\n${r.facts}` }]; } catch { return []; } });
+  if (lensOut.length) d.lenses = lensOut.map((x) => x.text);
   if (assistantEnabled()) {
     const input = [
       kind === 'morning' ? `Утро, ${P.dayLabel(today, '')} ${today}. Помоги спланировать день.` : `Вечер, ${P.dayLabel(today, '')} ${today}. Подведи итог дня и подготовь к завтра.`,
       'Факты:', ...facts.map(factLine),
+      ...(lensOut.length ? ['Своя аналитика владельца (линзы):', ...lensOut.map((x) => x.facts)] : []),
       weekStats(today),
       'Последние 7 дней:', weekTable(today),
     ].join('\n');
@@ -208,6 +199,7 @@ export function digestHtml(d: Digest): string {
     `${d.kind === 'morning' ? '🌅 <b>Утренний разбор</b>' : '🌙 <b>Вечерний разбор</b>'}`,
     d.headline ? `<b>${esc(d.headline)}</b>` : '',
     ...d.recs.map((r) => `• ${esc(r)}`),
+    ...(d.lenses ?? []).map((t) => `\n${esc(t)}`),
     '<i>Подробно — в приложении, на «Обзоре».</i>',
   ].filter(Boolean).join('\n');
 }
