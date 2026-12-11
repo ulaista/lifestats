@@ -1,6 +1,6 @@
 // Cloud entry point (Vercel serverless function). One handler for everything:
 //   GET  /                 Mini App page
-//   GET  /api/view|wait    Mini App API (owner's Telegram signature required)
+//   GET  /api/view|wait|reads  Mini App API (owner's Telegram signature required)
 //   POST /tg               Telegram webhook (secret token header required)
 //   POST /ingest           health data from the iPhone (Bearer INGEST_TOKEN)
 //   POST /screen           {app[, event]} from iPhone app open/close automations (Bearer INGEST_TOKEN)
@@ -19,7 +19,8 @@ if (process.env.APP_TZ) process.env.TZ = process.env.APP_TZ; // dates are comput
 
 import PAGE from '../app/index.html';
 import { syncDb, kvGet, kvSet, writes } from '../db.ts';
-import { view, viewParams, authorize, json, SECURITY, routineAction, itemAction } from '../app/server.ts';
+import { view, viewParams, readsParams, authorize, json, SECURITY, routineAction, itemAction } from '../app/server.ts';
+import { readsMark } from '../app/reads.ts';
 import { transcribe } from '../plan/voice.ts';
 import { replyAllowed } from '../plan/agent.ts';
 import { deployPr } from '../plan/agent-tasks.ts';
@@ -313,6 +314,12 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       return r.ok ? json(res, 200, { ok: true, message: r.message }) : json(res, 409, { error: r.message });
     }
 
+    if (path === '/api/reads/mark' && req.method === 'POST') {
+      const denied = authorize(req.headers.authorization, TOKEN);
+      if (denied) return json(res, denied.code, { error: denied.error });
+      try { return json(res, 200, { done: readsMark(String(url.searchParams.get('r')), url.searchParams.get('on') === '1') }); }
+      catch (e) { return json(res, 400, { error: (e as Error).message }); }
+    }
     if (path === '/api/routine' && req.method === 'POST') {
       const denied = authorize(req.headers.authorization, TOKEN);
       if (denied) return json(res, denied.code, { error: denied.error });
@@ -324,6 +331,12 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       const denied = authorize(req.headers.authorization, TOKEN);
       if (denied) return json(res, denied.code, { error: denied.error });
       if (path === '/api/wait') return json(res, 200, { ver: dataVersion() }); // no long polling in serverless
+      if (path === '/api/reads') {
+        const page = readsParams(url);
+        if (page == null) return json(res, 404, { error: 'not found' });
+        res.writeHead(200, { ...SECURITY, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        return res.end(page);
+      }
       if (path === '/api/view') {
         const v = viewParams(url);
         if (!v) return json(res, 400, { error: 'bad view' });
@@ -335,11 +348,13 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
         // Screens only change when data does: keep built ones per data version (and day) in this instance.
         const fb = url.searchParams.get('fb') === '1', ver = dataVersion();
         const key = `${v.s}|${v.k}|${v.o}|${fb ? 1 : 0}|${ver}|${new Date().toLocaleDateString('sv-SE')}`;
-        // The agent tab shows "stale" states by the clock, so it is never cached.
-        let out = v.s === 'agent' ? undefined : viewCache.get(key);
+        // The agent tab shows "stale" states by the clock and read marks change without a data version, so
+        // neither is cached.
+        const live = v.s === 'agent' || v.s === 'reads';
+        let out = live ? undefined : viewCache.get(key);
         if (!out) {
           out = JSON.stringify(view(v.s, v.k, v.o, ver, fb));
-          if (v.s !== 'agent') viewCache.set(key, out);
+          if (!live) viewCache.set(key, out);
           if (viewCache.size > 60) viewCache.delete(viewCache.keys().next().value!);
         }
         res.writeHead(200, { ...SECURITY, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });

@@ -20,10 +20,12 @@ import { addDays } from '../lib/time.ts';
 import { getDigest } from '../plan/digest.ts';
 import { agentEnabled } from '../plan/agent.ts';
 import { listTasks } from '../plan/agent-tasks.ts';
+import { readsEnabled, readsDone, readsPage } from './reads.ts';
 
-/** Mini App tabs: the stats sections plus the external agent's tab (not a stats section: no periods). */
-export type AppSection = Section | 'agent';
+/** Mini App tabs: the stats sections plus the agent's and the summaries' tabs (not stats sections: no periods). */
+export type AppSection = Section | 'agent' | 'reads';
 const AGENT_TAB: [AppSection, string] = ['agent', '🤖 Агент'];
+const READS_TAB: [AppSection, string] = ['reads', '📚 Выжимки'];
 
 const PAGE = path.join(import.meta.dirname, 'index.html');
 const VALID_SECTIONS = new Set(SECTIONS.map(([s]) => s));
@@ -37,9 +39,10 @@ const NOW_PREV: Record<string, [string, string]> = { day: ['Сегодня', 'в
 
 /** With fallback, an empty current period opens the previous one (with a notice) instead of a blank page. */
 export function view(section: Section, kind: PeriodKind, offset: number, ver?: number, fallback?: boolean): ReturnType<typeof viewExact> & { notice?: string };
-export function view(section: AppSection, kind: PeriodKind, offset: number, ver?: number, fallback?: boolean): (ReturnType<typeof viewExact> & { notice?: string }) | ReturnType<typeof agentView>;
-export function view(section: AppSection, kind: PeriodKind, offset: number, ver = version, fallback = false): (ReturnType<typeof viewExact> & { notice?: string }) | ReturnType<typeof agentView> {
+export function view(section: AppSection, kind: PeriodKind, offset: number, ver?: number, fallback?: boolean): (ReturnType<typeof viewExact> & { notice?: string }) | ReturnType<typeof agentView> | ReturnType<typeof readsView>;
+export function view(section: AppSection, kind: PeriodKind, offset: number, ver = version, fallback = false): (ReturnType<typeof viewExact> & { notice?: string }) | ReturnType<typeof agentView> | ReturnType<typeof readsView> {
   if (section === 'agent') return agentView(ver);
+  if (section === 'reads') return readsView(ver);
   const v = viewExact(section, kind, offset, ver);
   if (!fallback || offset !== 0 || !v.empty || !NOW_PREV[kind] || !v.hasOlder) return v;
   const pv = viewExact(section, kind, 1, ver);
@@ -83,7 +86,7 @@ function viewExact(section: Section, kind: PeriodKind, offset: number, ver = ver
 
 function appSections(): [AppSection, string][] {
   const stats: [AppSection, string][] = SECTIONS.filter(([s]) => availableSections().includes(s));
-  return agentEnabled() ? [...stats, AGENT_TAB] : stats;
+  return [...stats, ...(readsEnabled() ? [READS_TAB] : []), ...(agentEnabled() ? [AGENT_TAB] : [])];
 }
 
 /** The "🤖 Агент" tab: the agent's tasks with their pull requests and deploys; no periods or charts. */
@@ -97,6 +100,23 @@ function agentView(ver = version) {
     np: null, sync,
     agent: { tasks: listTasks() },
   };
+}
+
+/** The "📚 Выжимки" tab: the page loads the content itself (/api/reads); here only the read marks. */
+function readsView(ver = version) {
+  return {
+    v: { s: 'reads' as const, k: 'day' as PeriodKind, o: 0 },
+    ver, title: '📚 Выжимки', period: '', noPeriod: true, hasOlder: false,
+    sections: appSections(), kinds: KINDS, kpis: [], blocks: [], color: COLORS.home,
+    summary: null, hyp: null, chart: null, plan: null, empty: null, routines: null, money: null, digests: null,
+    np: null, sync: Q.syncTimes(),
+    reads: { done: readsDone() },
+  };
+}
+
+/** GET /api/reads?k=index|<section route>: a stored page as JSON text, or null. */
+export function readsParams(url: URL): string | null {
+  return readsPage(url.searchParams.get('k') ?? '');
 }
 
 const when = (local: string) => `${dayLabel(local.slice(0, 10))}${local.length > 10 ? ' ' + local.slice(11, 16) : ''}`;
@@ -213,6 +233,7 @@ export function viewParams(url: URL): { s: AppSection; k: PeriodKind; o: number 
   const s = url.searchParams.get('s') as AppSection, k = url.searchParams.get('k') as PeriodKind;
   const o = Math.max(0, Math.min(500, Number(url.searchParams.get('o')) || 0));
   if (s === 'agent') return agentEnabled() ? { s, k: 'day', o: 0 } : null; // one view: no periods
+  if (s === 'reads') return readsEnabled() ? { s, k: 'day', o: 0 } : null;
   return VALID_SECTIONS.has(s) && VALID_KINDS.has(k) ? { s, k, o } : null;
 }
 
@@ -234,6 +255,12 @@ export function startAppServer(port: number, botToken: string): Promise<void> {
         const v = viewParams(url);
         if (!v) return json(res, 400, { error: 'bad view' });
         return json(res, 200, view(v.s, v.k, v.o));
+      }
+      if (url.pathname === '/api/reads') {
+        const page = readsParams(url);
+        if (page == null) return json(res, 404, { error: 'not found' });
+        res.writeHead(200, { ...SECURITY, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        return res.end(page);
       }
       if (url.pathname === '/api/wait') {
         // Long poll: answers as soon as new data lands, or after 25 s.

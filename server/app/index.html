@@ -339,6 +339,53 @@ svg.reveal { animation: reveal 320ms var(--ease-out) both; }
 .bg.run::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; animation: pulse 1.6s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { .bg.run::before { animation: none; } }
 
+/* ---- reads tab */
+.rd-q { display: block; width: 100%; min-height: 2.5rem; padding: .5rem .875rem; border: 0; border-radius: 12px; background: var(--fill); color: var(--text); font: inherit; outline: none; -webkit-appearance: none; appearance: none; -webkit-user-select: text; user-select: text; }
+.rd-q::placeholder { color: var(--hint); }
+.rd-g { margin: 1.25rem .25rem .25rem; font-size: 1.25rem; line-height: 1.2; font-weight: 700; letter-spacing: -0.02em; }
+.rd-c { display: block; width: 100%; background: var(--card); border-radius: var(--r); margin-top: .625rem; overflow: hidden; text-align: left; }
+.rd-ch { padding: .75rem .875rem .375rem; font-size: 1.0625rem; font-weight: 600; letter-spacing: -0.015em; }
+.rd-r { display: block; width: 100%; text-align: left; padding: .625rem .875rem; box-shadow: inset 0 .5px 0 var(--sep); }
+.rd-c > .rd-r:first-child { box-shadow: none; }
+.rd-r .t { display: flex; justify-content: space-between; align-items: baseline; gap: .75rem; font-weight: 500; line-height: 1.3; overflow-wrap: anywhere; }
+.rd-r .n { flex: none; color: var(--hint); font-size: .8125rem; font-weight: 400; font-variant-numeric: tabular-nums; }
+.rd-r .m { margin-top: .1875rem; font-size: .75rem; color: var(--hint); }
+.rd-r .m .bg { font-size: .6875rem; padding: 0 .375rem; }
+.rd-r .k { margin-top: .25rem; font-size: .8125rem; line-height: 1.35; color: var(--sub); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.rd-r.done .t > span:first-child { color: var(--sub); }
+.rd-r.done .n { color: var(--good); }
+.rd-bar { height: 3px; margin-top: .4375rem; border-radius: 2px; background: var(--fill); overflow: hidden; }
+.rd-bar i { display: block; height: 100%; background: var(--accent); }
+.rd-cont { padding: .75rem .875rem; }
+.rd-cont small { display: block; color: var(--link); font-size: .75rem; font-weight: 600; }
+.rd-cont b { display: block; margin-top: .125rem; font-weight: 600; line-height: 1.3; }
+.rd-note { margin: .875rem .25rem 0; font-size: .8125rem; line-height: 1.4; color: var(--hint); }
+.rd-back { display: inline-flex; align-items: center; min-height: 2.75rem; color: var(--link); font-weight: 500; }
+.rd-act { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; margin-top: .75rem; }
+.rd-act button { min-height: 2.75rem; padding: 0 .75rem; border-radius: 12px; background: var(--card); color: var(--link); font-weight: 500; }
+.rd-act button:disabled { opacity: 0; pointer-events: none; }
+.rd-act .pri { grid-column: 1 / -1; background: var(--accent); color: var(--accent-text); font-weight: 600; }
+.rd-act .pri.on { background: color-mix(in srgb, var(--good) 14%, var(--card)); color: var(--good); }
+.rd-act .wide { grid-column: 1 / -1; }
+.md { margin-top: .625rem; padding: .125rem 1rem .875rem; background: var(--card); border-radius: var(--r); font-size: 1rem; line-height: 1.5; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; }
+.md h2 { margin: .875rem 0 .5rem; font-size: 1.375rem; line-height: 1.2; letter-spacing: -0.02em; }
+.md h3 { margin: 1.125rem 0 .375rem; font-size: 1.125rem; line-height: 1.25; letter-spacing: -0.015em; }
+.md h4 { margin: 1rem 0 .25rem; font-size: 1rem; }
+.md p { margin: .5rem 0; }
+.md ul, .md ol { margin: .375rem 0; padding-left: 1.25rem; }
+.md li { margin: .1875rem 0; }
+.md li > ul, .md li > ol { margin: .125rem 0; }
+.md a { color: var(--link); text-decoration: none; }
+.md code { padding: .0625rem .3125rem; border-radius: 5px; background: var(--fill); font: .875em ui-monospace, SFMono-Regular, Menlo, monospace; }
+.md pre { padding: .625rem .75rem; border-radius: 10px; background: var(--fill); overflow-x: auto; }
+.md pre code { padding: 0; background: none; }
+.md blockquote { margin: .5rem 0; padding: .125rem 0 .125rem .75rem; box-shadow: inset 3px 0 0 var(--fill-2); color: var(--sub); }
+.md hr { height: .5px; margin: 1rem 0; border: 0; background: var(--sep); }
+.md .tsc { margin: .5rem -1rem; padding: 0 1rem; overflow-x: auto; }
+.md table { min-width: 100%; border-collapse: collapse; font-size: .8125rem; line-height: 1.35; }
+.md th, .md td { padding: .375rem .5rem .375rem 0; text-align: left; vertical-align: top; box-shadow: inset 0 -.5px 0 var(--sep); }
+.md th { color: var(--sub); font-weight: 600; white-space: nowrap; }
+
 /* ---- accessibility */
 @media (prefers-reduced-motion: reduce) {
   .press:active { transform: none; }
@@ -451,7 +498,7 @@ svg.reveal { animation: reveal 320ms var(--ease-out) both; }
       return d;
     }).catch(function (e) {
       if (my !== seq) return;
-      if (state.s === 'agent' && /bad view/.test(e.message)) { state.s = 'home'; state.o = 0; return load(opts); } // the agent tab was switched off
+      if ((state.s === 'agent' || state.s === 'reads') && /bad view/.test(e.message)) { state.s = 'home'; state.o = 0; return load(opts); } // the tab was switched off
       showError(e.message);
     }).then(function (d) { if (my === seq) $('pane').classList.remove('busy'); return d; });
   }
@@ -558,19 +605,20 @@ svg.reveal { animation: reveal 320ms var(--ease-out) both; }
       seg.appendChild(b);
     });
     $('thumb').style.transform = 'translateX(' + (idx * 100) + '%)';
-    var np = state.s === 'agent' || !!(data && data.noPeriod);
+    var np = state.s === 'agent' || state.s === 'reads' || !!(data && data.noPeriod);
     seg.hidden = np; $('prev').hidden = np; $('next').hidden = np;
     var all = state.k === 'all';
     $('prev').disabled = all || (data && data.v.k === state.k && data.v.o === state.o && !data.hasOlder);
     $('next').disabled = all || state.o === 0;
     $('now').hidden = np || state.o === 0;
-    if (tg && tg.BackButton && !sheetOpen) { if (state.o > 0) tg.BackButton.show(); else tg.BackButton.hide(); }
+    if (tg && tg.BackButton && !sheetOpen) { if (state.o > 0 || readsInner()) tg.BackButton.show(); else tg.BackButton.hide(); }
   }
 
   // anim: true = cards rise in turn + numbers + bars; 'soft' = numbers + bars only (the pane is already sliding)
   var anim = false;
   function render(fade) {
     var d = data;
+    if (d.reads && !fade && RD.box && RD.box.isConnected) { readsSync(d); renderNav(); return; }
     anim = reduceMotion ? false : fade;
     renderNav();
     $('ttl').textContent = d.title;
@@ -610,6 +658,7 @@ svg.reveal { animation: reveal 320ms var(--ease-out) both; }
     if (d.chart && (d.chart.y.some(function (v) { return v > 0; }) || (d.chart.hiv || []).some(function (v) { return v > 0; }))) body.appendChild(chartCard(d.chart, d.color));
     if (d.blocks.length) { var bl = el('div', 'blocks'); renderBlocks(d.blocks, bl); body.appendChild(bl); }
     if (d.agent) renderAgent(d.agent, body);
+    if (d.reads) renderReads(d, body);
     if (anim) { countUp(body); if (anim === true) stagger(body); }
     renderFoot();
   }
@@ -927,7 +976,7 @@ svg.reveal { animation: reveal 320ms var(--ease-out) both; }
     sheetOpen = false;
     sheetSpring.to($('sp').offsetHeight, { velocity: velocity || 0, response: 0.3, damping: 1, done: function () {
       $('sheet').hidden = true; document.documentElement.style.overflow = '';
-      if (tg && tg.BackButton) { if (state.o > 0) tg.BackButton.show(); else tg.BackButton.hide(); }
+      if (tg && tg.BackButton) { if (state.o > 0 || readsInner()) tg.BackButton.show(); else tg.BackButton.hide(); }
     } });
   }
   $('sbk').onclick = function () { closeSheet(0); };
@@ -1416,6 +1465,271 @@ svg.reveal { animation: reveal 320ms var(--ease-out) both; }
     }).catch(function () { liveOk = false; renderFoot(); setTimeout(poll, 10000); });
   }
 
+  // ---------------------------------------------------------------- reads tab ("📚 Выжимки")
+  // Summaries of saved videos and posts: a table of contents, section pages and entries, all from /api/reads.
+  // The tab navigates inside itself (Telegram's back button walks back); read marks live on the server.
+  // Markdown goes through an escape-first renderer: every character of the content is escaped, then only
+  // fixed tags are added, and links must be http(s) or a route of the reader itself.
+  var RD = { idx: null, pages: {}, got: {}, done: null, inflight: 0, route: 'home', q: '', scroll: {}, subOf: {}, vidOf: {}, subVids: {}, box: null };
+  try { RD.last = localStorage.getItem('reads-last') || ''; } catch (e) {}
+
+  function readsInner() { return state.s === 'reads' && RD.route !== 'home'; }
+  function escH(s) { return String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+
+  function mdInline(s) {
+    var keep = [];
+    function hold(html) { keep.push(html); return '\u0000' + (keep.length - 1) + '\u0000'; }
+    function emph(t) {
+      return t.replace(/\*\*([^*]+?)\*\*/g, '<strong>$1</strong>')
+        .replace(/(^|[\s(«])[*_]([^*_\s][^*_]*?)[*_](?=[\s).,;:!?»]|$)/g, '$1<em>$2</em>');
+    }
+    s = escH(s).replace(/`([^`]+)`/g, function (_, c) { return hold('<code>' + c + '</code>'); });
+    s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, function (_, text, href) {
+      var ok = href.indexOf('\u0000') < 0 && /^https?:\/\//i.test(href) || /^#[a-z]{1,3}\d{2,4}(-\d{2})?$/.test(href);
+      return ok ? hold('<a href="' + href + '">' + emph(text) + '</a>') : text;
+    });
+    s = emph(s);
+    for (var n = 0; n < 3 && s.indexOf('\u0000') >= 0; n++) s = s.replace(/\u0000(\d+)\u0000/g, function (_, i) { return keep[+i]; }); // links may hold code
+    return s;
+  }
+  function mdList(items) {
+    var html = '', stack = [];
+    items.forEach(function (it) {
+      while (stack.length && it.d < stack[stack.length - 1].d) html += '</li></' + stack.pop().tag + '>';
+      var top = stack[stack.length - 1];
+      if (!top || it.d > top.d) { var tag = it.ol ? 'ol' : 'ul'; html += '<' + tag + '>'; stack.push({ d: it.d, tag: tag }); }
+      else html += '</li>';
+      html += '<li>' + it.t.map(mdInline).join('<br>');
+    });
+    while (stack.length) html += '</li></' + stack.pop().tag + '>';
+    return html;
+  }
+  function mdTable(rows) {
+    function cells(r) { return r.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(function (c) { return mdInline(c.trim()); }); }
+    var sep = /^\s*\|?(\s*:?-+:?\s*\|)+\s*:?-*:?\s*$/, head = rows.length > 1 && sep.test(rows[1]) ? cells(rows[0]) : null;
+    var body = rows.slice(head ? 2 : 0).filter(function (r) { return !sep.test(r); });
+    return '<div class="tsc"><table>' + (head ? '<thead><tr><th>' + head.join('</th><th>') + '</th></tr></thead>' : '') +
+      '<tbody>' + body.map(function (r) { return '<tr><td>' + cells(r).join('</td><td>') + '</td></tr>'; }).join('') + '</tbody></table></div>';
+  }
+  function md(src) {
+    var lines = String(src).replace(/\u0000/g, '').replace(/\r/g, '').split('\n'), out = [], para = [], i = 0, m;
+    var LI = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
+    function flush() { if (para.length) out.push('<p>' + para.map(mdInline).join('<br>') + '</p>'); para = []; }
+    while (i < lines.length) {
+      var l = lines[i];
+      if (/^\s*```/.test(l)) {
+        flush(); var code = []; i++;
+        while (i < lines.length && !/^\s*```/.test(lines[i])) code.push(lines[i++]);
+        i++; out.push('<pre><code>' + escH(code.join('\n')) + '</code></pre>'); continue;
+      }
+      if (!l.trim()) { flush(); i++; continue; }
+      if ((m = /^(#{1,6})\s+(.*)$/.exec(l))) { flush(); var h = Math.min(4, m[1].length + 1); out.push('<h' + h + '>' + mdInline(m[2]) + '</h' + h + '>'); i++; continue; }
+      if (/^(-{3,}|\*{3,}|_{3,})\s*$/.test(l)) { flush(); out.push('<hr>'); i++; continue; }
+      if (/^\s*\|/.test(l)) { flush(); var rows = []; while (i < lines.length && /^\s*\|/.test(lines[i])) rows.push(lines[i++]); out.push(mdTable(rows)); continue; }
+      if (/^\s*>/.test(l)) { flush(); var q = []; while (i < lines.length && /^\s*>/.test(lines[i])) q.push(lines[i++].replace(/^\s*>\s?/, '')); out.push('<blockquote>' + q.map(mdInline).join('<br>') + '</blockquote>'); continue; }
+      if (LI.test(l)) {
+        flush(); var items = [];
+        while (i < lines.length) {
+          if ((m = LI.exec(lines[i]))) items.push({ d: m[1].replace(/\t/g, '    ').length, ol: /\d/.test(m[2]), t: [m[3]] });
+          else if (/^\s+\S/.test(lines[i])) items[items.length - 1].t.push(lines[i].trim()); // continuation of the item
+          else break;
+          i++;
+        }
+        out.push(mdList(items)); continue;
+      }
+      para.push(l); i++;
+    }
+    flush();
+    return out.join('');
+  }
+  /** A rendered markdown card; links open the entry in the reader or the page outside Telegram. */
+  function mdCard(src) {
+    var c = el('div', 'md');
+    c.innerHTML = md(src);
+    c.addEventListener('click', function (e) {
+      var a = e.target.closest('a[href]'); if (!a) return;
+      e.preventDefault();
+      var h = a.getAttribute('href');
+      if (h.charAt(0) === '#') { var r = h.slice(1); if (RD.vidOf[r] || RD.subOf[r]) readsGo(r); }
+      else openUrl(h);
+    });
+    return c;
+  }
+  function openUrl(u) { if (!/^https?:\/\//i.test(u)) return; if (tg && tg.openLink) tg.openLink(u); else window.open(u, '_blank', 'noopener'); }
+
+  function readsApi(k) { // one request per page, even when asked again while it is loading
+    if (!RD.pages[k]) RD.pages[k] = api('/api/reads?k=' + encodeURIComponent(k)).then(function (j) { RD.got[k] = j; return j; }, function (e) { delete RD.pages[k]; throw e; });
+    return RD.pages[k];
+  }
+  function readsIndex() {
+    if (RD.idx) return Promise.resolve(RD.idx);
+    return readsApi('index').then(function (ix) {
+      if (RD.idx) return RD.idx;
+      RD.idx = ix;
+      ix.sections.forEach(function (s) { s.subs.forEach(function (sub) { RD.subOf[sub.r] = sub; RD.subVids[sub.r] = []; }); });
+      ix.videos.forEach(function (v) { RD.vidOf[v.r] = v; if (RD.subVids[v.sub]) RD.subVids[v.sub].push(v); });
+      return ix;
+    });
+  }
+  function rk(v) { return v.r; }
+  function lab(v) { return (v.src === 'ig' ? 'IG ' : '№') + v.n; }
+  var RD_TAG = { D: 'без расшифровки', L: 'без расшифровки', C: 'по подписи', N: 'без описания' };
+
+  /** Marks from the server, unless a tap is still being saved (then the local state is newer). */
+  function readsSync(d) { if (!RD.inflight) RD.done = new Set(d.reads.done || []); }
+  function renderReads(d, body) {
+    readsSync(d);
+    RD.box = el('div', 'rd'); body.appendChild(RD.box);
+    readsShow(false);
+  }
+  function readsGo(r) {
+    RD.scroll[RD.route] = scrollY;
+    RD.route = r; haptic();
+    readsShow(true);
+  }
+  function readsBack() {
+    var v = RD.vidOf[RD.route];
+    readsGo(v ? v.sub : 'home');
+  }
+  // Draws at once when the pages are already here (no empty frame that would lose the scroll position).
+  function readsShow(moved) {
+    var box = RD.box, route = RD.route;
+    if (!box) return;
+    function need() { return RD.subOf[route] ? route : RD.vidOf[route] ? RD.vidOf[route].sub : null; }
+    function draw() {
+      var p = need();
+      if (RD.subOf[route]) readsSub(box, route, RD.got[p]);
+      else if (RD.vidOf[route]) readsEntry(box, route, RD.got[p]);
+      else { RD.route = route = 'home'; readsHome(box, RD.idx); }
+      renderNav();
+      if (moved) window.scrollTo(0, RD.scroll[route] || 0);
+    }
+    if (RD.idx && (!need() || RD.got[need()])) return draw();
+    if (!box.firstChild) box.appendChild(el('div', 'sk'));
+    readsIndex().then(function () { var p = need(); return p && readsApi(p); }).then(function () {
+      if (RD.box === box && RD.route === route) draw();
+    }).catch(function (e) {
+      if (RD.box !== box) return;
+      box.textContent = '';
+      box.appendChild(el('div', 'empty', 'Не удалось загрузить: ' + e.message));
+    });
+  }
+  function readsHead(per) { $('per').textContent = per; }
+  function backRow(box, text) {
+    if (initData && tg.isVersionAtLeast && tg.isVersionAtLeast('6.1')) return; // Telegram shows its own back button
+    var b = el('button', 'rd-back press', '‹ ' + text); b.onclick = readsBack; box.appendChild(b);
+  }
+
+  function readsHome(box, ix) {
+    box.textContent = '';
+    var yt = 0, ig = 0, rd = 0;
+    ix.videos.forEach(function (v) { if (v.src === 'ig') ig++; else yt++; if (RD.done.has(rk(v))) rd++; });
+    readsHead('YouTube ' + yt + ' · Instagram ' + ig + ' · прочитано ' + rd);
+    var q = el('input', 'rd-q');
+    q.type = 'search'; q.placeholder = 'Поиск по названию, автору, теме'; q.value = RD.q; q.autocomplete = 'off';
+    box.appendChild(q);
+    var list = el('div'); box.appendChild(list);
+    q.addEventListener('input', function () { RD.q = q.value; homeList(list, ix); });
+    homeList(list, ix);
+  }
+  function homeList(list, ix) {
+    list.textContent = '';
+    var terms = RD.q.toLowerCase().trim().split(/\s+/).filter(Boolean);
+    if (terms.length) {
+      var hits = ix.videos.filter(function (v) {
+        var s = [v.t, v.ch, v.k, v.type, (RD.subOf[v.sub] || {}).name].join(' ').toLowerCase();
+        return terms.every(function (t) { return s.indexOf(t) >= 0; });
+      });
+      list.appendChild(el('div', 'rd-note', 'Найдено: ' + hits.length + (hits.length > 80 ? ', показаны первые 80' : '')));
+      if (!hits.length) { list.appendChild(el('div', 'empty', 'Ничего не нашлось. Попробуй другое слово.')); return; }
+      var c = el('div', 'rd-c'); hits.slice(0, 80).forEach(function (v) { c.appendChild(entryRow(v)); }); list.appendChild(c);
+      return;
+    }
+    var last = RD.vidOf[RD.last];
+    if (last) {
+      var cont = el('button', 'rd-c rd-cont press');
+      cont.appendChild(el('small', '', 'Продолжить чтение')); cont.appendChild(el('b', '', last.t));
+      cont.onclick = function () { readsGo(last.r); };
+      list.appendChild(cont);
+    }
+    var grp = '';
+    ix.sections.forEach(function (s) {
+      if (s.grp !== grp) { grp = s.grp; list.appendChild(el('div', 'rd-g', grp)); }
+      var c = el('div', 'rd-c');
+      c.appendChild(el('div', 'rd-ch', s.name));
+      s.subs.forEach(function (sub) {
+        var vs = RD.subVids[sub.r] || [], dn = vs.filter(function (v) { return RD.done.has(rk(v)); }).length;
+        var row = el('button', 'rd-r press'), t = el('div', 't');
+        t.appendChild(el('span', '', s.subs.length === 1 ? 'Обзор и все записи' : sub.name));
+        t.appendChild(el('span', 'n', (dn ? dn + ' / ' : '') + vs.length));
+        row.appendChild(t);
+        var bar = el('div', 'rd-bar'), fill = el('i'); fill.style.width = (vs.length ? Math.round(dn / vs.length * 100) : 0) + '%'; bar.appendChild(fill); row.appendChild(bar);
+        row.onclick = function () { readsGo(sub.r); };
+        c.appendChild(row);
+      });
+      list.appendChild(c);
+    });
+    list.appendChild(el('div', 'rd-note', 'У каждой записи в начале указано, из чего собрана выжимка: из речи или только из описания. Отметки «прочитано» общие для всех устройств.'));
+  }
+  function entryRow(v) {
+    var done = RD.done.has(rk(v));
+    var row = el('button', 'rd-r press' + (done ? ' done' : '')), t = el('div', 't');
+    t.appendChild(el('span', '', v.t));
+    t.appendChild(el('span', 'n', (done ? '✓ ' : '') + lab(v)));
+    row.appendChild(t);
+    var meta = el('div', 'm', [v.ch, v.dur, v.stars ? '★'.repeat(Math.min(5, v.stars)) : ''].filter(Boolean).join(' · '));
+    if (RD_TAG[v.b]) { meta.appendChild(document.createTextNode(' ')); meta.appendChild(el('span', 'bg', RD_TAG[v.b])); }
+    row.appendChild(meta);
+    if (v.k) row.appendChild(el('div', 'k', v.k));
+    row.onclick = function () { readsGo(v.r); };
+    return row;
+  }
+  function readsSub(box, r, page) {
+    box.textContent = '';
+    var sub = RD.subOf[r], vs = RD.subVids[r] || [];
+    readsHead(sub.name);
+    backRow(box, 'Оглавление');
+    var src = (page[r] || '# ' + sub.name).replace(/\n## Все (видео|записи)[\s\S]*?(?=\n## |\s*$)/, '\n');
+    box.appendChild(mdCard(src));
+    box.appendChild(el('div', 'rd-g', (vs[0] && vs[0].src === 'ig' ? 'Все записи' : 'Все видео') + ' · ' + vs.length));
+    var c = el('div', 'rd-c'); vs.forEach(function (v) { c.appendChild(entryRow(v)); }); box.appendChild(c);
+  }
+  function readsEntry(box, r, page) {
+    box.textContent = '';
+    var v = RD.vidOf[r], sub = RD.subOf[v.sub], vs = RD.subVids[v.sub] || [], i = vs.indexOf(v), prev = vs[i - 1], next = vs[i + 1];
+    RD.last = r; try { localStorage.setItem('reads-last', r); } catch (e) {}
+    readsHead(sub.name + ' · ' + lab(v));
+    backRow(box, sub.name);
+    box.appendChild(mdCard(page[r] || '# ' + v.t));
+    var act = el('div', 'rd-act');
+    var mark = el('button', 'pri press'); act.appendChild(mark);
+    function paint() { var on = RD.done.has(rk(v)); mark.classList.toggle('on', on); mark.textContent = on ? '✓ Прочитано' : 'Отметить прочитанным'; }
+    paint();
+    mark.onclick = function () {
+      var on = !RD.done.has(rk(v));
+      if (on) RD.done.add(rk(v)); else RD.done.delete(rk(v));
+      paint(); haptic(on ? 'light' : null); RD.inflight++;
+      post('/api/reads/mark?r=' + encodeURIComponent(rk(v)) + '&on=' + (on ? 1 : 0)).then(function (j) {
+        RD.inflight--;
+        for (var p in cache) if (cache[p].d.reads) cache[p].d.reads.done = j.done; // cached views must not bring old marks back
+        if (data && data.reads) data.reads.done = j.done;
+        if (!RD.inflight) RD.done = new Set(j.done);
+        paint();
+      }).catch(function () { RD.inflight--; if (on) RD.done.delete(rk(v)); else RD.done.add(rk(v)); paint(); var msg = 'Отметка не сохранилась, попробуй ещё раз'; if (tg && tg.showAlert) tg.showAlert(msg); else alert(msg); });
+    };
+    [[prev, '← '], [next, '']].forEach(function (p) {
+      var b = el('button', 'press', p[0] ? (p[1] ? p[1] + lab(p[0]) : lab(p[0]) + ' →') : '');
+      if (p[0]) b.onclick = function () { readsGo(p[0].r); }; else b.disabled = true;
+      act.appendChild(b);
+    });
+    if (/^https?:\/\//i.test(v.url || '')) {
+      var ext = el('button', 'wide press', v.src === 'ig' ? 'Открыть в Instagram' : 'Открыть на YouTube');
+      ext.onclick = function () { openUrl(v.url); };
+      act.appendChild(ext);
+    }
+    box.appendChild(act);
+  }
+
   // ---------------------------------------------------------------- swipe between sections (1:1, momentum, rubber-band)
   (function () {
     var vp = $('viewport'), start = null, locked = null, hist = [], swipedAt = 0;
@@ -1424,7 +1738,7 @@ svg.reveal { animation: reveal 320ms var(--ease-out) both; }
     function rubberband(over, dim) { var c = 0.55; return (over * dim * c) / (dim + c * Math.abs(over)); }
     function canGo(dx) { return canSection(dx > 0 ? 1 : -1); }
     vp.addEventListener('pointerdown', function (e) {
-      if (e.pointerType === 'mouse' || e.target.closest('svg.ch, .tw, summary, .mini, .rf, .bt, .dge button, .ag button')) return;
+      if (e.pointerType === 'mouse' || e.target.closest('svg.ch, .tw, summary, .mini, .rf, .bt, .dge button, .ag button, .md .tsc, .md pre')) return;
       start = { x: e.clientX, y: e.clientY, id: e.pointerId, base: paneSpring.x }; // grab from the live position
       locked = null; hist = [{ x: e.clientX, t: e.timeStamp }];
     });
@@ -1475,7 +1789,7 @@ svg.reveal { animation: reveal 320ms var(--ease-out) both; }
     var mobile = tg.platform === 'ios' || tg.platform === 'android' || tg.platform === 'android_x';
     if (mobile && tg.isVersionAtLeast && tg.isVersionAtLeast('8.0') && !tg.isFullscreen) { try { tg.requestFullscreen(); } catch (e) {} }
     tg.onEvent('themeChanged', function () { applyTheme(); if (data) render(); });
-    tg.BackButton && tg.BackButton.onClick(function () { if (sheetOpen) closeSheet(0); else go({ o: 0 }); });
+    tg.BackButton && tg.BackButton.onClick(function () { if (sheetOpen) closeSheet(0); else if (readsInner()) readsBack(); else go({ o: 0 }); });
   }
   if (!initData) { renderNav(); showError('Открой дашборд из Telegram: кнопка «Статистика» у бота.'); $('ttl').textContent = 'lifestats'; $('per').textContent = ''; return; }
   load({ fb: true, fade: true }).then(poll);
